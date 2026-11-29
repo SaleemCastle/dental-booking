@@ -10,15 +10,19 @@ This work is based on frontend base commit `e39d1c049967fc8a732cac99fedb0e0b6d2e
 - Added patient association and policy revision forms, masked policy history, audited reveal controls when exact `patient_insurance.reveal` is granted, and manual eligibility/benefit observation forms. The association relationship captures self/spouse/child/other; the API has no separate dependent endpoint.
 - Added patient-scoped claim draft/line/readiness/submission/correction flows, response history and additional-information requests, appeals, and prior-authorization drafts/requests/decisions/history. Staff-entered channels and provenance are labeled as observations; they do not transmit to insurers.
 - Added provisional estimate history and authorized clean insurance evidence metadata. No protected URL, upload, or evidence-link action is exposed because backend evidence upload/link activation is disabled pending scanner controls.
-- Added clinic lists for insurer catalog, remittance advice, nonposting receipts, insurer-obligation proposals and aggregate reports, plus receipt entry and obligation approval where exact permissions are present.
+- Added catalog create/update/archive, plan/version create/update/withdraw, catalog benefit observations, and review/publish lifecycle actions using exact permission grants and optimistic lock versions.
+- Added patient and association bound remittance advice entry and linked correction flows; corrections can only be selected from advice lines returned for the active patient and association.
+- Added receipt creation, selected receipt history and verification observations. Verification inputs are checked by the backend against the selected receipt's exact amount and currency; UI copy preserves nonposting semantics.
+- Added invoice and invoice-line selectors for insurer obligation proposals. The list is fetched with the active tenant header and patient filter, then rechecked against the selected patient and association before creating the explicit proposal.
+- Added approval/history for obligation proposals and the aggregate report date-range screen.
 - Insurance permission decisions use exact clinic permission grants, without wildcard/admin UI shortcuts. The backend remains authoritative for endpoint denial.
 - The UI states that estimates and insurer observations are unconfirmed and do not post cash, payments, receivables, patient credits, or benefit balances. No insurer integration or Settlement v2 control is present.
 
-## Contract and safety gaps
+## Remaining release-QA dependencies
 
-This implementation is **not complete frontend acceptance**. The patient view does not yet provide a safe tenant-scoped selector for invoice items and patient/association lines. Accordingly, obligation proposal creation and remittance advice creation/correction are not offered; the API requires linked patient, association, invoice, or advice-line IDs and we do not accept arbitrary cross-context IDs. Receipt verification is not yet actionable from a selected receipt detail (receipt list/create are present). Catalog version editing/review/publication controls are also not implemented. These are UI coverage gaps, not claims that the backend endpoints are unavailable.
+The previously listed UI gaps for invoice-line selection, patient-bound remittance entry/correction, receipt verification, catalog lifecycle, and appeal history actions have been implemented in the updated frontend branch. Focused source-contract checks guard these paths. No arbitrary patient, association, invoice, advice, or claim IDs are accepted where the relevant parent can be selected from already-loaded tenant/patient-scoped records.
 
-Evidence uploads and links are contractually unavailable while activation is disabled. The frontend cannot prove backend tenant/patient isolation, private document authorization, permission denial, or live API error envelopes without an available backend environment and browser session. The browser suite is not run in this change.
+Evidence uploads and links remain unavailable by backend activation design while scanner controls are disabled. Live API/browser tests and hosted PostgreSQL backend application, migration, permission-denial, and tenant/patient IDOR evidence are not available from this frontend-only environment. Those checks remain release gates; this frontend branch cannot complete P4-M7 on its own.
 
 ## Dependencies and checks
 
@@ -26,17 +30,17 @@ Dependencies were already installed; no package dependency or lockfile change wa
 
 | Command | Result |
 | --- | --- |
-| `npm run test:insurance` | Exit 0; 34 focused assertions passed |
+| `npm run test:insurance` | Exit 0; 55 focused assertions passed |
 | `npx tsc --noEmit` | Exit 0 |
 | `npm run lint` | Exit 0; 0 ESLint warnings or errors |
 | `npm run build` | Exit 0; optimized production build generated 13 static pages |
-| `git diff --check` | Pending final diff |
+| `git diff --check` | Exit 0 |
 
 ## Release risks and status
 
 - Hosted PostgreSQL backend application and migration tests, tenant/patient IDOR tests, and permission-denial tests remain required as stated in PR #71.
 - Live frontend/API browser acceptance has not been run. Current focused tests include source-level contract, tenant header, exact permission gate, validation and nonposting assertions; they do not test a real API.
-- Remittance and obligation creation, receipt verification, catalog lifecycle, direct-link authorization, and protected document behavior need focused follow-up UI coverage against the backend.
-- Keep P4-M7 open until frontend gaps are reviewed and the required hosted PostgreSQL backend evidence passes.
+- Live browser/API compatibility, direct-link authorization, and protected document behavior need verification against an available backend and authenticated clinic sessions.
+- Keep P4-M7 open until hosted PostgreSQL application/migration, permission, and isolation evidence passes and frontend evidence is reviewed.
 
-**Frontend acceptance: incomplete.** This branch adds supported patient workflows and safe clinic-level read/limited write views, and records remaining UI/API acceptance gaps. Do not merge as acceptance-complete until those gaps and required backend evidence are resolved.
+**Frontend implementation coverage: complete for the enabled Insurance v1 API workflows. Frontend live acceptance: pending.** Source-level tests pass, but the live browser/API and hosted PostgreSQL backend gates are not evidenced here. Do not mark P4-M7 complete until the required hosted backend checks pass.

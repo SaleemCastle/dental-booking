@@ -4,6 +4,11 @@ const path = require('node:path')
 const ts = require('typescript')
 const React = require('react')
 const { renderToStaticMarkup } = require('react-dom/server')
+let assertionCount = 0
+for (const method of ['deepEqual', 'equal', 'match', 'doesNotMatch', 'throws']) {
+    const original = assert[method].bind(assert)
+    assert[method] = (...args) => { assertionCount += 1; return original(...args) }
+}
 
 const root = path.join(__dirname, '..')
 const read = file => fs.readFileSync(path.join(root, file), 'utf8')
@@ -138,6 +143,19 @@ async function run() {
     assert.match(permissions, /patientView: patients && insuranceView/)
     assert.match(permissions, /obligationsApprove: patients && invoiceView && has\('insurance_obligations\.approve'\)/)
     assert.match(permissions, /reportsView: patients && has\('insurance_reports\.view'\)/)
+    const permissionModule = compile('lib/permissions.ts', {
+        '../Constants': { Tabs: new Proxy({}, { get: (_, key) => String(key) }) },
+    })
+    const exactAccess = permissionModule.getInsurancePermissions({
+        current_tenant_id: 44,
+        permissions: ['patients.view', 'patient_insurance.view', 'patient_insurance.manage', 'insurance_claims.view'],
+    })
+    assert.equal(exactAccess.patientView, true)
+    assert.equal(exactAccess.patientManage, true)
+    assert.equal(exactAccess.claimsSubmit, false)
+    const wildcardAccess = permissionModule.getInsurancePermissions({ current_tenant_id: 44, permissions: ['*'] })
+    assert.equal(wildcardAccess.patientView, false)
+    assert.equal(wildcardAccess.claimsView, false)
     assert.doesNotMatch(read('src/services/reporting.ts'), /insurance/i)
 
     const service = read('src/services/insurance.ts')
@@ -151,12 +169,26 @@ async function run() {
     assert.match(patientWorkspace, /does not send a request/)
     assert.match(patientWorkspace, /does not post|not a posted payment/i)
     assert.doesNotMatch(patientWorkspace, /insuranceApi\.patient\.evidence\.link|insuranceApi\.authorizations\.linkEvidence/)
+    assert.match(patientWorkspace, /getInvoices\(\{ patient_id: patientId/)
+    assert.match(patientWorkspace, /invoice\.patient_id === patientId/)
+    assert.match(patientWorkspace, /invoice_item_id: selectedInvoiceItem\.id/)
+    assert.match(patientWorkspace, /association_id: associationId/)
+    assert.match(patientWorkspace, /insuranceApi\.remittances\.correct/)
+    assert.match(patientWorkspace, /lines: \[line\]/)
+    assert.match(patientWorkspace, /Recorded denial response for this claim/)
+    assert.match(patientWorkspace, /Record appeal submission/)
+    assert.match(patientWorkspace, /Record manual appeal response/)
     const insuranceWorkspace = read('src/components/InsuranceWorkspace.tsx')
     assert.match(insuranceWorkspace, /not cash received and does not post financial activity/)
     assert.match(insuranceWorkspace, /does not confirm a bank deposit or create a payment/)
+    assert.match(insuranceWorkspace, /insuranceApi\.receipts\.verify/)
+    assert.match(insuranceWorkspace, /observed_amount/)
+    assert.match(insuranceWorkspace, /insuranceApi\.catalog\.recordPlanBenefit/)
+    assert.match(insuranceWorkspace, /insuranceApi\.catalog\.versionCommand/)
+    assert.match(insuranceWorkspace, /insuranceApi\.catalog\.updateVersion/)
     assert.doesNotMatch(insuranceWorkspace, /insuranceApi\.(payments|allocations|refunds)|Settlement v2/i)
 
-    console.log('Insurance frontend compatibility checks passed: 34 assertions.')
+    console.log(`Insurance frontend workflow contract checks passed: ${assertionCount} assertions.`)
 }
 
 run().catch(error => {

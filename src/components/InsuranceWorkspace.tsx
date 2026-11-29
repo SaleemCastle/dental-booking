@@ -2,10 +2,81 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuthSession } from '../context/AuthSessionContext'
 import { getInsurancePermissions } from '../lib/permissions'
 import { insuranceApi, InsuranceRecord } from '../services/insurance'
-import { formatRecord, InsuranceCard, InsuranceField, InsuranceForm, InsuranceTimeline, randomCommandKey } from './insurance/InsurancePrimitives'
+import { formatRecord, InsuranceButton, InsuranceCard, InsuranceField, InsuranceForm, InsuranceTimeline, randomCommandKey } from './insurance/InsurancePrimitives'
 
 const fields = (entries: Array<[string, string, InsuranceField['kind']?, boolean?]>): InsuranceField[] => entries.map(([name, label, kind, required]) => ({ name, label, kind, required }))
 const message = (error: unknown) => error instanceof Error ? error.message : 'Insurance records are unavailable.'
+const historyRecords = (value: unknown): InsuranceRecord[] => Array.isArray(value)
+    ? value as InsuranceRecord[]
+    : value && typeof value === 'object' && 'id' in value
+        ? [value as InsuranceRecord]
+        : []
+
+function InsuranceCatalogManager({ options, access }: { options: { tenantId: number }; access: ReturnType<typeof getInsurancePermissions> }) {
+    const [insurers, setInsurers] = useState<InsuranceRecord[]>([])
+    const [plans, setPlans] = useState<InsuranceRecord[]>([])
+    const [versions, setVersions] = useState<InsuranceRecord[]>([])
+    const [benefits, setBenefits] = useState<InsuranceRecord[]>([])
+    const [insurerId, setInsurerId] = useState<number | null>(null)
+    const [planId, setPlanId] = useState<number | null>(null)
+    const [versionId, setVersionId] = useState<number | null>(null)
+    const [error, setError] = useState('')
+    const [busy, setBusy] = useState(false)
+    const selectedVersion = versions.find(row => row.id === versionId)
+    const reload = useCallback(async () => {
+        try {
+            const result = await insuranceApi.catalog.insurers(options, { per_page: 100 })
+            setInsurers(result.records)
+            if (!insurerId && result.records.length) setInsurerId(result.records[0].id)
+            if (insurerId) {
+                const planPage = await insuranceApi.catalog.plans(options, insurerId, { per_page: 100 })
+                setPlans(planPage.records)
+                if (!planId && planPage.records.length) setPlanId(planPage.records[0].id)
+            } else setPlans([])
+            if (planId) {
+                const versionPage = await insuranceApi.catalog.versions(options, planId, { per_page: 100 })
+                setVersions(versionPage.records)
+                if (!versionId && versionPage.records.length) setVersionId(versionPage.records[0].id)
+            } else setVersions([])
+            if (versionId) {
+                const benefitPage = await insuranceApi.catalog.planBenefits(options, versionId, { per_page: 100 })
+                setBenefits(benefitPage.records)
+            } else setBenefits([])
+            setError('')
+        } catch (failure) { setError(message(failure)) }
+    }, [insurerId, options, planId, versionId])
+    useEffect(() => { void reload() }, [reload])
+    const command = async (run: () => Promise<unknown>) => { setBusy(true); setError(''); try { await run(); await reload() } catch (failure) { setError(message(failure)) } finally { setBusy(false) } }
+    const lifecycle = (version: InsuranceRecord, action: 'review' | 'publish') => <button type="button" disabled={busy} className="rounded border border-clinic-line px-3 py-2 text-sm font-semibold" onClick={() => void command(() => insuranceApi.catalog.versionCommand(options, version.id, action, Number(version.lock_version ?? 1)))}>{action === 'review' ? 'Review metadata' : 'Publish metadata version'}</button>
+    if (!access.catalogView) return null
+    return <InsuranceCard title="Insurance catalog" description="Tenant-scoped insurer, plan and version metadata. Catalog entries are staff-recorded; a published version is not a confirmed benefit or payer commitment.">
+        {error && <p role="alert" className="rounded bg-clinic-rose p-3 text-sm text-rose-800">{error}</p>}
+        <InsuranceTimeline records={insurers} empty="No insurer catalog entries." renderRecord={row => <div className="space-y-2">{formatRecord(row, [['id','Insurer ID'], ['name','Insurer'], ['code','Code'], ['active','Active'], ['lock_version','Version'], ['created_at','Created']])}{access.catalogManage && <><InsuranceForm fields={[{name:'name',label:'Update insurer name',maxLength:255},{name:'active',label:'Active',kind:'boolean'}]} submitLabel="Update insurer" onSubmit={input=>{if(!Object.keys(input).length)throw new Error('Change a name or active state before saving.');return command(()=>insuranceApi.catalog.updateInsurer(options,Number(row.id),{...input,expected_version:Number(row.lock_version??1)}))}}/><InsuranceButton disabled={busy} onClick={()=>void command(()=>insuranceApi.catalog.archiveInsurer(options,Number(row.id),Number(row.lock_version??1)))}>Archive insurer</InsuranceButton></>}</div>} />
+        {access.catalogManage && <InsuranceForm fields={[{name:'code',label:'Insurer code (uppercase)',required:true,maxLength:50,pattern:'[A-Z0-9][A-Z0-9_-]{0,49}'},{name:'name',label:'Insurer name',required:true,maxLength:255},{name:'active',label:'Active',kind:'boolean'}]} submitLabel="Add insurer" onSubmit={input => command(async()=>{const result=await insuranceApi.catalog.createInsurer(options,input);setInsurerId(result.id)})} />}
+        <div className="grid gap-4 sm:grid-cols-2">
+            <label className="text-sm font-semibold">Insurer<select className="mt-1 block w-full rounded border p-2" value={insurerId ?? ''} onChange={event=>{setInsurerId(Number(event.target.value)||null);setPlanId(null);setVersionId(null)}}><option value="">Select insurer</option>{insurers.map(row=><option key={row.id} value={row.id}>{String(row.name)} ({String(row.code)})</option>)}</select></label>
+            <label className="text-sm font-semibold">Plan<select className="mt-1 block w-full rounded border p-2" value={planId ?? ''} onChange={event=>{setPlanId(Number(event.target.value)||null);setVersionId(null)}}><option value="">Select plan</option>{plans.map(row=><option key={row.id} value={row.id}>{String(row.name)} ({String(row.code)})</option>)}</select></label>
+        </div>
+        {insurerId && access.catalogManage && <InsuranceForm fields={[{name:'code',label:'Plan code (uppercase)',required:true,maxLength:50,pattern:'[A-Z0-9][A-Z0-9_-]{0,49}'},{name:'name',label:'Plan name',required:true,maxLength:255},{name:'active',label:'Active',kind:'boolean'}]} submitLabel="Add plan to selected insurer" onSubmit={input=>command(async()=>{const result=await insuranceApi.catalog.createPlan(options,insurerId,input);setPlanId(result.id)})} />}
+        {planId && <>
+            <label className="block text-sm font-semibold">Plan version<select className="mt-1 block w-full rounded border p-2" value={versionId ?? ''} onChange={event=>setVersionId(Number(event.target.value)||null)}><option value="">Select version</option>{versions.map(row=><option key={row.id} value={row.id}>{String(row.name)} · {String(row.status)} · v{String(row.lock_version??1)}</option>)}</select></label>
+        <InsuranceTimeline records={plans} empty="No plans for this insurer." renderRecord={row=><div className="space-y-2">{formatRecord(row,[['id','Plan ID'],['name','Plan'],['code','Code'],['active','Active'],['lock_version','Version']])}{access.catalogManage&&<><InsuranceForm fields={[{name:'name',label:'Update plan name',maxLength:255},{name:'active',label:'Active',kind:'boolean'}]} submitLabel="Update plan" onSubmit={input=>{if(!Object.keys(input).length)throw new Error('Change a name or active state before saving.');return command(()=>insuranceApi.catalog.updatePlan(options,Number(row.id),{...input,expected_version:Number(row.lock_version??1)}))}}/><InsuranceButton disabled={busy} onClick={()=>void command(()=>insuranceApi.catalog.archivePlan(options,Number(row.id),Number(row.lock_version??1)))}>Archive plan</InsuranceButton></>}</div>} />
+            <InsuranceTimeline records={versions} empty="No plan versions." renderRecord={row=>formatRecord(row,[['id','Version ID'],['name','Version name'],['currency','Currency'],['effective_from','Effective from'],['effective_to','Effective through'],['status','Lifecycle status'],['lock_version','Expected version']])} />
+            {access.catalogManage && <InsuranceForm fields={[{name:'name',label:'Version name',required:true,maxLength:255},{name:'currency',label:'Currency',required:true,maxLength:3,pattern:'[A-Z]{3}'},{name:'effective_from',label:'Effective from',kind:'date',required:true},{name:'effective_to',label:'Effective through (optional)',kind:'date'},{name:'source_reference',label:'Non-sensitive source reference',maxLength:255}]} submitLabel="Create draft version" onSubmit={input=>command(async()=>{const row=await insuranceApi.catalog.createVersion(options,planId,input);setVersionId(row.id)})} />}
+        </>}
+        {selectedVersion && <div className="space-y-3 rounded border border-clinic-line bg-clinic-canvas p-3"><h4 className="font-bold">Plan version #{selectedVersion.id}</h4><p className="text-sm">Status: {String(selectedVersion.status)} · version {String(selectedVersion.lock_version ?? 1)}</p><div className="flex flex-wrap gap-2">{access.catalogReview && selectedVersion.status === 'draft' && lifecycle(selectedVersion,'review')}{access.catalogPublish && selectedVersion.status === 'reviewed' && lifecycle(selectedVersion,'publish')}</div>
+            {access.catalogManage && selectedVersion.status === 'draft' && <InsuranceForm key={`edit-${selectedVersion.id}-${selectedVersion.lock_version}`} fields={[{name:'name',label:'Version name',required:true,maxLength:255},{name:'currency',label:'Currency',required:true,maxLength:3,pattern:'[A-Z]{3}'},{name:'effective_from',label:'Effective from',kind:'date',required:true},{name:'effective_to',label:'Effective through (optional)',kind:'date'},{name:'source_reference',label:'Non-sensitive source reference',maxLength:255}]} submitLabel="Update draft version" onSubmit={input=>command(()=>insuranceApi.catalog.updateVersion(options,selectedVersion.id,{...input,expected_version:Number(selectedVersion.lock_version??1)}))} note="Editing uses the current optimistic lock version. Draft version metadata is editable; reviewed and published versions are immutable." />}
+            {access.catalogManage && selectedVersion.status === 'draft' && <button type="button" disabled={busy} className="text-sm font-semibold text-rose-700 underline" onClick={()=>void command(()=>insuranceApi.catalog.withdrawVersion(options,selectedVersion.id,Number(selectedVersion.lock_version??1)))}>Withdraw unpublished version</button>}
+            <InsuranceTimeline records={benefits} empty="No catalog benefit observations." renderRecord={row=>formatRecord(row,[['scope','Scope'],['category','Category'],['procedure_code','Procedure'],['coverage','Reported coverage'],['benefit_type','Reported type'],['percentage','Reported percentage'],['amount','Reported amount'],['currency','Currency'],['annual_limit','Reported annual cap'],['confirmation','Confirmation'],['recorded_at','Recorded at']])} />
+            {access.catalogManage && selectedVersion.status === 'draft' && <InsuranceForm fields={[
+                {name:'scope',label:'Scope',kind:'select',required:true,options:['all','category','procedure'].map(value=>({value,label:value}))},{name:'category',label:'Category (category scope)',maxLength:255},{name:'procedure_code',label:'Procedure code (procedure scope)',maxLength:100},{name:'code_system',label:'Code system (procedure scope)',maxLength:100},
+                {name:'coverage',label:'Reported coverage',kind:'select',required:true,options:['covered','excluded','unknown','unspecified'].map(value=>({value,label:value}))},{name:'benefit_type',label:'Reported benefit type',kind:'select',required:true,options:['percentage','fixed','unknown','unspecified'].map(value=>({value,label:value}))},{name:'percentage',label:'Percentage (percentage type)',pattern:'^(100(\\.0{1,2})?|[0-9]{1,2}(\\.[0-9]{1,2})?)$'},{name:'amount',label:'Fixed amount (fixed type)',pattern:'^\\d{1,12}(\\.\\d{1,2})?$'},
+                {name:'annual_limit',label:'Reported annual cap (optional)',pattern:'^\\d{1,12}(\\.\\d{1,2})?$'},{name:'visit_limit',label:'Reported visit cap (optional)',pattern:'^\\d{1,12}(\\.\\d{1,2})?$'},{name:'procedure_limit',label:'Reported procedure cap (optional)',pattern:'^\\d{1,12}(\\.\\d{1,2})?$'},{name:'waiting_period_days',label:'Reported waiting period days',kind:'number',min:0},{name:'prior_authorization_required',label:'Prior authorization reported as required',kind:'boolean'},
+                {name:'service_from',label:'Service period from',kind:'date'},{name:'service_to',label:'Service period through',kind:'date'},{name:'observed_at',label:'When source observation was recorded',kind:'datetime-local',required:true},{name:'provenance',label:'Source provenance (not verified)',kind:'textarea',required:true,maxLength:2000},{name:'reference',label:'Non-sensitive reference',maxLength:255},{name:'reason',label:'Reason for recording',kind:'textarea',required:true,maxLength:2000},
+            ]} submitLabel="Record catalog benefit observation" onSubmit={input=>command(async()=>{const payload={...input,source:'insurer_plan',currency:selectedVersion.currency,expected_version:Number(selectedVersion.lock_version??1)};await insuranceApi.catalog.recordPlanBenefit(options,selectedVersion.id,payload)})} note="Benefit facts are unconfirmed source observations. Each write advances the version lock. Rules are not calculated, consumed, or treated as confirmed coverage." />}
+        </div>}
+    </InsuranceCard>
+}
 
 export default function InsuranceWorkspace() {
     const { user, currentTenant } = useAuthSession()
@@ -17,6 +88,8 @@ export default function InsuranceWorkspace() {
     const [insurers, setInsurers] = useState<InsuranceRecord[]>([])
     const [remittances, setRemittances] = useState<InsuranceRecord[]>([])
     const [receipts, setReceipts] = useState<InsuranceRecord[]>([])
+    const [selectedReceipt, setSelectedReceipt] = useState<InsuranceRecord | null>(null)
+    const [receiptHistory, setReceiptHistory] = useState<InsuranceRecord[]>([])
     const [obligations, setObligations] = useState<InsuranceRecord[]>([])
     const [report, setReport] = useState<InsuranceRecord | null>(null)
     const [from, setFrom] = useState('')
@@ -24,7 +97,7 @@ export default function InsuranceWorkspace() {
     const reload = useCallback(async () => {
         setLoading(true); setError('')
         const work: Array<Promise<unknown>> = []
-        if (access.catalogView) work.push(insuranceApi.catalog.insurers(options).then(page => setInsurers(page.records)))
+        if (access.catalogView) work.push(insuranceApi.catalog.insurers(options, { per_page: 100 }).then(page => setInsurers(page.records)))
         if (access.remittancesView) work.push(insuranceApi.remittances.list(options).then(page => setRemittances(page.records)))
         if (access.receiptsView) work.push(insuranceApi.receipts.list(options).then(page => setReceipts(page.records)))
         if (access.obligationsView) work.push(insuranceApi.obligations.list(options).then(page => setObligations(page.records)))
@@ -45,19 +118,22 @@ export default function InsuranceWorkspace() {
         <header><h1 className="text-2xl font-extrabold text-clinic-ink">Insurance</h1><p className="mt-1 text-sm text-clinic-muted">Clinic {currentTenant?.name ?? `#${tenantId}`} · manual staff records only</p></header>
         {error && <p role="alert" className="rounded border border-rose-200 bg-clinic-rose p-3 text-sm text-rose-800">{error}</p>}
         {loading && <p role="status" className="rounded border border-clinic-line bg-white p-4 text-sm">Loading clinic insurance records…</p>}
-        {access.catalogView && section('Insurance catalog', 'Tenant insurer catalog entries visible to this clinic.', <InsuranceTimeline records={insurers} empty="No insurer catalog entries." renderRecord={row => formatRecord(row, [['id','Insurer ID'], ['name','Insurer'], ['code','Code'], ['active','Active'], ['created_at','Created']])} />)}
+        {access.catalogView && <InsuranceCatalogManager options={options} access={access} />}
         {access.remittancesView && section('Remittance advice', 'Manually recorded insurer advice. Advice is not cash received and does not post financial activity.', <>
             <InsuranceTimeline records={remittances} empty="No remittance advice recorded." renderRecord={row => formatRecord(row, [['id','Advice ID'], ['external_reference','Reference'], ['advice_date','Advice date'], ['communication_channel','Channel'], ['source_provenance','Staff provenance'], ['currency','Currency'], ['created_at','Recorded at'], ['corrects_remittance_id','Corrects advice']])} />
-            {access.remittancesRecord && <p className="text-xs text-clinic-muted">Recording requires at least one patient and association scoped advice line. This clinic-wide list does not offer free-form IDs; use the patient-scoped workflow when it is available.</p>}
         </>)}
         {access.receiptsView && section('Insurer receipt records', 'Nonposting receipt records and staff verification history. Verification does not confirm a bank deposit or create a payment.', <>
-            <InsuranceTimeline records={receipts} empty="No insurer receipt records." renderRecord={row => formatRecord(row, [['id','Receipt ID'], ['received_on','Reported received date'], ['amount','Reported amount'], ['currency','Currency'], ['status','Receipt status'], ['financial_posted','Financial posting'], ['created_at','Recorded at']])} />
-            {access.receiptsRecord && <InsuranceForm fields={fields([['insurer_id','Insurer ID','number',true],['received_on','Reported receipt date','date',true],['channel','Manual channel','select',true],['source_provenance','Evidence and provenance','textarea',true],['amount','Reported amount (minor units)','number',true],['currency','Currency','text',true]]).map(field => field.name === 'channel' ? {...field, options:['bank_statement','remittance_advice','insurer_portal','email','paper','other'].map(value=>({value,label:value}))} : field)} submitLabel="Record nonposting receipt" onSubmit={input => refreshAfter(() => insuranceApi.receipts.create(options, input, randomCommandKey()))} note="Recording is not verification, payment, allocation, or posting." />}
-            {access.receiptsVerify && <p className="text-xs text-clinic-muted">Open a receipt record from its patient context to verify the exact reported amount and currency; no verification action is offered here without a selected record.</p>}
-        </>)}
+            <InsuranceTimeline records={receipts} empty="No insurer receipt records." renderRecord={row => <div className="space-y-2">{formatRecord(row, [['id','Receipt ID'], ['received_on','Reported received date'], ['amount','Reported amount'], ['currency','Currency'], ['status','Status'], ['financial_posted','Financial posting'], ['created_at','Recorded at']])}<button type="button" className="text-sm font-bold text-clinic-blue underline" onClick={async () => { try { setError(''); const receiptId = Number(row.id); const response = await insuranceApi.receipts.show(options, receiptId); const data = response.data as InsuranceRecord; setSelectedReceipt(row as InsuranceRecord); setReceiptHistory(historyRecords(data.verifications ?? data.verification_history ?? data.history ?? data.verification)) } catch (failure) { setError(message(failure)) } }}>Open receipt verification history</button></div>} />
+            {access.receiptsRecord && access.catalogView && <InsuranceForm fields={[
+                {name:'insurer_id',label:'Clinic insurer',kind:'select',required:true,options:insurers.map(row=>({value:String(row.id),label:`${String(row.name)} (${String(row.code)})`}))},
+                {name:'received_on',label:'Reported receipt date',kind:'date',required:true},{name:'channel',label:'Manual channel',kind:'select',required:true,options:['portal','email','fax','paper','phone','bank_statement','other'].map(value=>({value,label:value}))},{name:'source_provenance',label:'Evidence and provenance',kind:'textarea',required:true,maxLength:2000},{name:'amount',label:'Reported amount',required:true,pattern:'^(?:0|[1-9][0-9]{0,11})(?:\\.[0-9]{1,2})?$'},{name:'currency',label:'Currency',required:true,maxLength:3,pattern:'[A-Z]{3}'}
+            ]} submitLabel="Record nonposting receipt" onSubmit={input => refreshAfter(() => insuranceApi.receipts.create(options, input, randomCommandKey()))} note="Recording is not verification, payment, allocation, or posting." />}
+            {access.receiptsRecord && !access.catalogView && <p className="text-xs text-clinic-muted">Receipt entry needs a clinic insurer selector. Grant insurance catalog view to expose only authorized tenant insurer choices.</p>}
+            {selectedReceipt && <div className="space-y-3 rounded border border-clinic-line bg-clinic-canvas p-3"><h4 className="text-sm font-bold">Receipt #{selectedReceipt.id} · verification history</h4><InsuranceTimeline records={receiptHistory} empty="No staff verification observation recorded." renderRecord={row => formatRecord(row, [['verification_method','Method'], ['provenance','Provenance'], ['observed_amount','Observed amount'], ['observed_currency','Observed currency'], ['actor_id','Staff actor'], ['created_at','Recorded at']])} />
+                {access.receiptsVerify && !receiptHistory.length && <InsuranceForm key={selectedReceipt.id} fields={[{name:'verification_method',label:'How staff verified this observation',kind:'select',required:true,options:['bank_statement','deposit_record','insurer_confirmation','other'].map(value=>({value,label:value}))},{name:'provenance',label:'Verification provenance',kind:'textarea',required:true,maxLength:2000},{name:'observed_amount',label:`Observed amount (must exactly match ${String(selectedReceipt.amount)})`,required:true,pattern:'^(?:0|[1-9][0-9]{0,11})(?:\\.[0-9]{1,2})?$'},{name:'observed_currency',label:`Observed currency (must match ${String(selectedReceipt.currency)})`,required:true,maxLength:3,pattern:'[A-Z]{3}'}]} submitLabel="Record nonposting verification" onSubmit={async input=>{await insuranceApi.receipts.verify(options, selectedReceipt.id, input); const response=await insuranceApi.receipts.show(options,selectedReceipt.id); const data=response.data as InsuranceRecord; setReceiptHistory(historyRecords(data.verifications??data.verification_history??data.history??data.verification)); await reload()}} note="The backend accepts a verification only when its amount and currency match this selected receipt. This is staff-entered evidence; it is not a bank confirmation, payment, or allocation." />}</div>}
+            </>)}
         {access.obligationsView && section('Insurer obligation proposals', 'Explicit clinic proposals and approvals. Approval does not mutate invoices, receivables, balances, or payments.', <InsuranceTimeline records={obligations} empty="No insurer obligation proposals." renderRecord={row => <div className="space-y-2">{formatRecord(row, [['id','Proposal ID'], ['proposed_amount','Proposed amount'], ['currency','Currency'], ['status','Proposal status'], ['approval_reason','Approval record'], ['created_at','Proposed at']])}{access.obligationsApprove && row.status === 'proposed' && <InsuranceForm fields={[{name:'approval_reason',label:'Reason for approving exact proposed amount',required:true,maxLength:2000}]} submitLabel="Approve proposal" onSubmit={input => refreshAfter(() => insuranceApi.obligations.approve(options, Number(row.id), String(input.approval_reason), randomCommandKey()))} />}</div>} />)}
         {access.reportsView && section('Aggregate insurance activity', 'Counts only for the selected inclusive date range; no patient identifiers or financial totals are returned.', <div className="space-y-3"><div className="flex flex-wrap items-end gap-3"><label className="text-sm">From <input type="date" value={from} onChange={event=>setFrom(event.target.value)} className="ml-2 rounded border p-2" /></label><label className="text-sm">Through <input type="date" value={through} onChange={event=>setThrough(event.target.value)} className="ml-2 rounded border p-2" /></label><button type="button" onClick={()=>void reportRun()} className="rounded bg-clinic-blue px-4 py-2 text-sm font-bold text-white">Load report</button></div>{report && formatRecord(report, Object.keys(report).filter(key=>typeof report[key]==='number' || typeof report[key]==='string').map(key=>[key,key.replaceAll('_',' ')]))}</div>)}
-        {(access.catalogManage || access.catalogReview || access.catalogPublish) && <p className="rounded border border-clinic-line bg-white p-4 text-sm text-clinic-muted">Catalog editing, review, and publication controls remain hidden until their versioned workflow forms are available from the exact contract screens.</p>}
         {!Object.entries(access).some(([key,value])=>key!=='has' && value===true) && <p role="status" className="rounded border border-clinic-line bg-white p-5">Your clinic role has no insurance workflow permissions.</p>}
     </div>
 }
