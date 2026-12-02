@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useAuthSession } from '../context/AuthSessionContext'
 import { getInsurancePermissions } from '../lib/permissions'
 import { insuranceApi, InsuranceRecord } from '../services/insurance'
@@ -116,6 +117,13 @@ export default function InsuranceWorkspace() {
     if (!tenantId) return <div className="p-6"><p role="status">Select a clinic to view insurance records.</p></div>
     return <div className="space-y-5 p-4 sm:p-6">
         <header><h1 className="text-2xl font-extrabold text-clinic-ink">Insurance</h1><p className="mt-1 text-sm text-clinic-muted">Clinic {currentTenant?.name ?? `#${tenantId}`} · manual staff records only</p></header>
+        {access.patientView && (
+            <InsuranceCard title="Patient insurance" description="Open a patient and select their Insurance tab to view coverage.">
+                <Link href={{ pathname: '/', query: { tab: 'patient_list' } }} className="text-sm font-semibold text-clinic-blue underline">
+                    Open patient list
+                </Link>
+            </InsuranceCard>
+        )}
         {error && <p role="alert" className="rounded border border-rose-200 bg-clinic-rose p-3 text-sm text-rose-800">{error}</p>}
         {loading && <p role="status" className="rounded border border-clinic-line bg-white p-4 text-sm">Loading clinic insurance records…</p>}
         {access.catalogView && <InsuranceCatalogManager options={options} access={access} />}

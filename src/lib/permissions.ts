@@ -56,6 +56,8 @@ export type Permission =
     | 'insurance_obligations.propose'
     | 'insurance_obligations.approve'
     | 'insurance_reports.view'
+    | 'inventory.view'
+    | 'inventory_reports.view'
     | 'clinical_notes.view'
     | 'patient_documents.view'
     | 'patient_documents.create'
@@ -97,6 +99,7 @@ export type AppModule =
     | 'user_management'
     | 'reports'
     | 'insurance'
+    | 'stock'
 
 interface UserRole {
     name?: string
@@ -219,6 +222,12 @@ export const navigationModules: NavigationModule[] = [
         id: 'insurance',
         label: Tabs.Insurance,
         href: { pathname: '/', query: { tab: 'insurance' } },
+        permissions: [],
+    },
+    {
+        id: 'stock',
+        label: Tabs.Stock,
+        href: { pathname: '/', query: { tab: 'stock' } },
         permissions: [],
     },
     {
@@ -629,6 +638,10 @@ export const canAccessModule = (
         const access = getInsurancePermissions(user)
         return Object.values(access).some(value => value === true)
     }
+    if (module.id === 'stock') {
+        const access = getInventoryPermissions(user)
+        return access.view || access.reports
+    }
     if (module.id === 'reports') {
         const access = getReportingPermissions(user)
         return access.appointments || access.billing
@@ -693,6 +706,16 @@ export const getInsurancePermissions = (user: AuthUser | null) => {
         obligationsPropose: patients && invoiceView && has('insurance_obligations.propose'),
         obligationsApprove: patients && invoiceView && has('insurance_obligations.approve'),
         reportsView: patients && has('insurance_reports.view'),
+    }
+}
+
+export const getInventoryPermissions = (user: AuthUser | null) => {
+    const grants = user?.current_tenant_id
+        ? extractUserPermissions(user).permissions
+        : new Set<Permission>()
+    return {
+        view: grants.has('inventory.view'),
+        reports: grants.has('inventory_reports.view'),
     }
 }
 

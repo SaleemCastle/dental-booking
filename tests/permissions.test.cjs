@@ -249,4 +249,16 @@ assert.equal(
     false,
 )
 assert.equal(getUserPermissionSet(clinicAdmin).has('patients.update'), true)
+assert.equal(canAccessModuleId(clinicAdmin, 'stock'), false)
+assert.equal(canAccessModuleId({ permissions: ['inventory.view'] }, 'stock'), false)
+assert.equal(
+    canAccessModuleId({ ...clinicAdmin, permissions: ['inventory.*'] }, 'stock'),
+    false,
+)
+for (const grant of ['inventory.view', 'inventory_reports.view']) {
+    assert.equal(
+        canAccessModuleId({ ...clinicAdmin, permissions: [grant] }, 'stock'),
+        true,
+    )
+}
 console.log('Clinic-local permission isolation tests passed.')

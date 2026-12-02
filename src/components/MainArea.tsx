@@ -12,6 +12,7 @@ import ClinicProfileSettings from './ClinicProfileSettings'
 import ReportingWorkspace from './ReportingWorkspace'
 import MessagingWorkspace from './MessagingWorkspace'
 import InsuranceWorkspace from './InsuranceWorkspace'
+import StockWorkspace from './StockWorkspace'
 import { PatientArchivedFilter, PatientPayload } from '../services/patients'
 
 const MainArea = ({
@@ -92,6 +93,8 @@ const MainArea = ({
                 return <BillingWorkspace />
             case 'insurance':
                 return <InsuranceWorkspace />
+            case 'stock':
+                return <StockWorkspace />
             case 'patient_list':
                 return (
                     <PatientList
@@ -141,6 +144,7 @@ const MainArea = ({
                 'user_management',
                 'payment_information',
                 'insurance',
+                'stock',
                 'reports',
                 'messages',
                 ].includes(currentTab) && (
