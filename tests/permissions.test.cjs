@@ -250,15 +250,42 @@ assert.equal(
 )
 assert.equal(getUserPermissionSet(clinicAdmin).has('patients.update'), true)
 assert.equal(canAccessModuleId(clinicAdmin, 'stock'), false)
-assert.equal(canAccessModuleId({ permissions: ['inventory.view'] }, 'stock'), false)
 assert.equal(
-    canAccessModuleId({ ...clinicAdmin, permissions: ['inventory.*'] }, 'stock'),
+    canAccessModuleId({ permissions: ['inventory.view'] }, 'stock'),
     false,
 )
-for (const grant of ['inventory.view', 'inventory_reports.view']) {
-    assert.equal(
-        canAccessModuleId({ ...clinicAdmin, permissions: [grant] }, 'stock'),
-        true,
+assert.equal(
+    canAccessModuleId(
+        { ...clinicAdmin, permissions: ['inventory.*'] },
+        'stock',
+    ),
+    false,
+)
+for (const [permissionKey, grant] of Object.entries({
+    view: 'inventory.view',
+    manageCatalog: 'inventory.manage_catalog',
+    recordMovements: 'inventory.record_movements',
+    correctMovements: 'inventory.correct_movements',
+    reports: 'inventory_reports.view',
+    suppliersView: 'suppliers.view',
+    suppliersManage: 'suppliers.manage',
+    ordersView: 'purchase_orders.view',
+    ordersManage: 'purchase_orders.manage',
+    receiptsView: 'supplier_receipts.view',
+    receiptsRecord: 'supplier_receipts.record',
+    invoicesView: 'supplier_invoices.view',
+    invoicesRecord: 'supplier_invoices.record',
+    equipmentView: 'equipment.view',
+    equipmentManage: 'equipment.manage',
+    equipmentHistory: 'equipment.record_history',
+})) {
+    const staff = { ...clinicAdmin, permissions: [grant] }
+    assert.equal(canAccessModuleId(staff, 'stock'), true)
+    assert.deepEqual(
+        Object.keys(permissions.getInventoryPermissions(staff)).filter(
+            key => permissions.getInventoryPermissions(staff)[key],
+        ),
+        [permissionKey],
     )
 }
 console.log('Clinic-local permission isolation tests passed.')

@@ -1,5 +1,17 @@
-import React, { FormEvent, ReactNode, useState } from 'react'
+import React, { FormEvent, ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { normalizeAxiosError } from '../../lib/api'
+
+export function useInsuranceRequest() {
+    const request = useRef<AbortController | null>(null)
+    const cancel = useCallback(() => request.current?.abort(), [])
+    useEffect(() => cancel, [cancel])
+    const start = useCallback(() => {
+        cancel()
+        request.current = new AbortController()
+        return request.current.signal
+    }, [cancel])
+    return { start, cancel }
+}
 
 export interface InsuranceField {
     name: string

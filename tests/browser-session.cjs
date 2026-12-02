@@ -1,4 +1,4 @@
-// Small CDP harness for mocked API regression checks. Requires Node 22+.
+// Small CDP browser harness. Requires Node 22+.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -6,7 +6,7 @@ const path = require('node:path')
 const { spawn } = require('node:child_process')
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-exports.openBrowser = async ({ origin, apiOrigin, onRequest }) => {
+exports.openBrowser = async ({ origin, apiOrigin, onRequest, delayRequest }) => {
     const executable = [
         process.env.BROWSER_PATH,
         'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -43,6 +43,7 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest }) => {
     })
     let socket, send
     const errors = []
+    const requests = []
     const cancelledRequests = new Set()
     const cleanup = async () => {
         if (socket?.readyState === WebSocket.OPEN) {
@@ -116,6 +117,11 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest }) => {
                 item.error
                     ? waiter.reject(new Error(JSON.stringify(item.error)))
                     : waiter.resolve(item.result)
+            } else if (
+                item.method === 'Network.requestWillBeSent' &&
+                item.params.request.url.startsWith(`${apiOrigin}/`)
+            ) {
+                requests.push(item.params.request)
             } else if (item.method === 'Runtime.exceptionThrown')
                 errors.push(
                     item.params.exceptionDetails.exception?.description ??
@@ -129,6 +135,12 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest }) => {
             else if (item.method === 'Fetch.requestPaused') {
                 const { requestId, request, networkId } = item.params
                 try {
+                    if (!onRequest) {
+                        const milliseconds = delayRequest(new URL(request.url))
+                        if (milliseconds) await delay(milliseconds)
+                        await send('Fetch.continueRequest', { requestId })
+                        return
+                    }
                     const result =
                         request.method === 'OPTIONS'
                             ? { status: 204 }
@@ -222,9 +234,11 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest }) => {
         await send('Runtime.enable')
         await send('Page.enable')
         await send('Network.enable')
-        await send('Fetch.enable', {
-            patterns: [{ urlPattern: `${apiOrigin}/*` }],
-        })
+        if (onRequest || delayRequest) {
+            await send('Fetch.enable', {
+                patterns: [{ urlPattern: `${apiOrigin}/*` }],
+            })
+        }
         await send('Emulation.setTimezoneOverride', {
             timezoneId: 'America/Bogota',
         })
@@ -287,6 +301,7 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest }) => {
             select,
             delay,
             errors,
+            requests,
             cancelledRequests,
             close: cleanup,
         }
