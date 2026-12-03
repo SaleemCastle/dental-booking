@@ -170,8 +170,11 @@ const PatientDetail = ({
     useEffect(() => {
         setEditValues(getPatientEditValues(patient))
         setIsEditing(false)
-        setActiveTab('Patient Information')
     }, [patient])
+
+    useEffect(() => {
+        setActiveTab('Patient Information')
+    }, [patient.id])
 
     const detailAddress = useMemo(
         () =>

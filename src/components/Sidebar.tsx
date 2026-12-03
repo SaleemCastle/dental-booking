@@ -6,7 +6,7 @@ import { AiOutlineMessage } from 'react-icons/ai'
 import { IoSettings } from 'react-icons/io5'
 import { MdDashboard, MdPayment } from 'react-icons/md'
 import { Transition } from '@headlessui/react'
-import { FiClipboard, FiShield } from 'react-icons/fi'
+import { FiBox, FiClipboard, FiShield } from 'react-icons/fi'
 import { AppModule, NavigationModule } from '../lib/permissions'
 import type { CurrentClinic } from '../lib/auth-session'
 
@@ -34,6 +34,8 @@ const getIcons = (tab: Tabs, active: boolean) => {
         case Tabs.UserManagement:
         case Tabs.Insurance:
             return <FiShield className={iconClass} />
+        case Tabs.Stock:
+            return <FiBox className={iconClass} />
     }
 }
 

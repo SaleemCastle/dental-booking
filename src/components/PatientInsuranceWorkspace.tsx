@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuthSession } from '../context/AuthSessionContext'
 import { getInsurancePermissions } from '../lib/permissions'
 import { insuranceApi, InsuranceOptions, InsuranceRecord } from '../services/insurance'
@@ -11,6 +11,7 @@ import {
     InsuranceForm,
     InsuranceTimeline,
     randomCommandKey,
+    useInsuranceRequest,
 } from './insurance/InsurancePrimitives'
 
 const text = (record: Record<string, unknown>, key: string) => {
@@ -362,6 +363,8 @@ function ClaimWorkflow({
     const [appeals, setAppeals] = useState<InsuranceRecord[]>([])
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(true)
+    const { start: startSelection } = useInsuranceRequest()
+    const requestedClaim = useRef<number | null>(null)
     const reload = useCallback(async () => {
         setLoading(true)
         setError('')
@@ -373,25 +376,29 @@ function ClaimWorkflow({
     useEffect(() => { void reload() }, [reload])
     const refresh = async () => { await reload(); await onChanged() }
     const selectClaim = async (claim: Record<string, unknown>) => {
-        setSelected(claim as InsuranceRecord)
+        const id = num(claim, 'id')
+        if (!id) return
+        requestedClaim.current = id
+        const signal = startSelection()
+        const selectedOptions = { ...options, signal }
+        setSelected(null)
+        setSubmissions([])
+        setResponses([])
+        setEvents([])
+        setAppeals([])
         setError('')
-        try {
-            const id = num(claim, 'id')
-            if (!id) throw new Error('The selected claim record is invalid.')
-            const jobs: Array<Promise<unknown>> = []
-            if (access.claimsView) jobs.push(Promise.all([
-                insuranceApi.claims.show(options, patientId, id).then(row => setSelected(row)),
-                insuranceApi.claims.submissions(options, patientId, id).then(page => setSubmissions(page.records)),
-                insuranceApi.claims.events(options, patientId, id).then(page => setEvents(page.records)),
-            ]))
-            if (access.claimResponsesView) jobs.push(insuranceApi.claims.responses(options, patientId, id).then(page => setResponses(page.records)))
-            if (access.claimAppealsView) jobs.push(insuranceApi.claims.appeals(options, patientId, id).then(page => setAppeals(page.records)))
-            const results = await Promise.allSettled(jobs)
-            const failed = results.find(result => result.status === 'rejected')
-            if (failed?.status === 'rejected') setError(errorText(failed.reason))
-        } catch (failure) { setError(errorText(failure)) }
+        const jobs: Array<Promise<unknown>> = []
+        if (access.claimsView) jobs.push(
+            insuranceApi.claims.show(selectedOptions, patientId, id).then(row => { if (!signal.aborted) setSelected(row) }),
+            insuranceApi.claims.submissions(selectedOptions, patientId, id).then(page => { if (!signal.aborted) setSubmissions(page.records) }),
+            insuranceApi.claims.events(selectedOptions, patientId, id).then(page => { if (!signal.aborted) setEvents(page.records) }),
+        )
+        if (access.claimResponsesView) jobs.push(insuranceApi.claims.responses(selectedOptions, patientId, id).then(page => { if (!signal.aborted) setResponses(page.records) }))
+        if (access.claimAppealsView) jobs.push(insuranceApi.claims.appeals(selectedOptions, patientId, id).then(page => { if (!signal.aborted) setAppeals(page.records) }))
+        const failed = (await Promise.allSettled(jobs)).find(result => result.status === 'rejected')
+        if (!signal.aborted && failed?.status === 'rejected') setError(errorText(failed.reason))
     }
-    const action = async (run: () => Promise<unknown>) => { setError(''); try { await run(); await refresh(); if (selected) await selectClaim(selected) } catch (failure) { setError(errorText(failure)) } }
+    const action = async (run: () => Promise<unknown>) => { setError(''); try { await run(); await refresh(); if (selected && requestedClaim.current === selected.id) await selectClaim(selected) } catch (failure) { setError(errorText(failure)) } }
     const selectedId = selected ? num(selected, 'id') : null
     const lockVersion = selected ? version(selected) : 1
     return (
@@ -473,13 +480,38 @@ function PriorAuthorizationWorkflow({
     const [history, setHistory] = useState<InsuranceRecord[]>([])
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(true)
+    const { start: startSelection } = useInsuranceRequest()
+    const requestedAuthorization = useRef<number | null>(null)
     const reload = useCallback(async () => {
         setLoading(true); setError('')
         try { const page = await insuranceApi.authorizations.list(options, patientId); setRows(page.records.filter(row => Number(row.association_id) === associationId)) }
         catch (failure) { setError(errorText(failure)) } finally { setLoading(false) }
     }, [associationId, options, patientId])
     useEffect(() => { void reload() }, [reload])
-    const action = async (run: () => Promise<unknown>) => { setError(''); try { await run(); await reload(); await onChanged() } catch (failure) { setError(errorText(failure)) } }
+    const openHistory = async (id: number) => {
+        requestedAuthorization.current = id
+        const signal = startSelection()
+        const selectedOptions = { ...options, signal }
+        setSelected(null)
+        setHistory([])
+        setError('')
+        try {
+            const [row, page] = await Promise.all([
+                insuranceApi.authorizations.show(selectedOptions, patientId, id),
+                insuranceApi.authorizations.history(selectedOptions, patientId, id),
+            ])
+            if (!signal.aborted) { setSelected(row); setHistory(page.records) }
+        } catch (failure) { if (!signal.aborted) setError(errorText(failure)) }
+    }
+    const action = async (run: () => Promise<unknown>) => {
+        setError('')
+        try {
+            await run()
+            await reload()
+            await onChanged()
+            if (selected && requestedAuthorization.current === selected.id) await openHistory(selected.id)
+        } catch (failure) { setError(errorText(failure)) }
+    }
     const selectedId = selected ? num(selected, 'id') : null
     const currentVersion = selected ? version(selected) : 1
     const creationFields: InsuranceField[] = [
@@ -493,7 +525,7 @@ function PriorAuthorizationWorkflow({
     return (
         <InsuranceCard title="Prior authorizations" description="Staff records request and reported decisions manually. A recorded request does not prove insurer receipt; an approval observation is not a payment.">
             {error && <p role="alert" className="rounded border border-rose-200 bg-clinic-rose p-3 text-sm text-rose-800">{error}</p>}
-            {loading ? <p role="status" className="text-sm text-clinic-muted">Loading prior authorizations…</p> : <InsuranceTimeline records={rows} empty="No prior authorization records." renderRecord={row => <div className="flex flex-wrap items-center justify-between gap-3">{formatRecord(row, [['id', 'Request ID'], ['request_identifier', 'Clinic request identifier'], ['status', 'Local workflow status'], ['request_date', 'Request date'], ['requested_amount', 'Requested amount'], ['currency', 'Currency']])}<InsuranceButton onClick={() => { setSelected(row as InsuranceRecord); const id = num(row, 'id'); if (id) void insuranceApi.authorizations.history(options, patientId, id).then(page => setHistory(page.records)).catch(failure => setError(errorText(failure))) }}>Open history</InsuranceButton></div>} />}
+            {loading ? <p role="status" className="text-sm text-clinic-muted">Loading prior authorizations…</p> : <InsuranceTimeline records={rows} empty="No prior authorization records." renderRecord={row => <div className="flex flex-wrap items-center justify-between gap-3">{formatRecord(row, [['id', 'Request ID'], ['request_identifier', 'Clinic request identifier'], ['status', 'Local workflow status'], ['request_date', 'Request date'], ['requested_amount', 'Requested amount'], ['currency', 'Currency']])}<InsuranceButton onClick={() => { const id = num(row, 'id'); if (id) void openHistory(id) }}>Open history</InsuranceButton></div>} />}
             {access.priorAuthorizationsManage && <InsuranceForm fields={creationFields} submitLabel="Create prior authorization draft" onSubmit={input => action(() => insuranceApi.authorizations.create(options, patientId, { ...input, association_id: associationId }, randomCommandKey()))} note="This creates a local draft. The API stores no insurer reference until staff later records one, and does not send a request." />}
             {selected && selectedId && <div className="space-y-4 rounded-md border border-clinic-line bg-clinic-canvas p-4">
                 <h4 className="text-sm font-bold">Authorization #{selectedId} · {text(selected, 'status')}</h4>
@@ -536,24 +568,31 @@ export default function PatientInsuranceWorkspace({ patient }: { patient: Patien
     const [error, setError] = useState('')
     const patientId = patient.id
     const options = useMemo<InsuranceOptions | null>(() => currentTenant?.id ? { tenantId: currentTenant.id } : null, [currentTenant?.id])
+    const { start: startPatientLoad } = useInsuranceRequest()
 
     const load = useCallback(async () => {
         if (!options || !access.patientView) { setAssociations([]); setLoading(false); return }
-        setLoading(true); setError('')
+        const signal = startPatientLoad()
+        const scoped = { ...options, signal }
+        setError('')
+        const read = (task: Promise<{ records: InsuranceRecord[] }>, apply: (rows: InsuranceRecord[]) => void) =>
+            task.then(page => { if (!signal.aborted) apply(page.records) })
+                .catch(failure => { if (!signal.aborted) apply([]); throw failure })
         const tasks: Array<Promise<unknown>> = [
-            insuranceApi.patient.associations(options, patientId, { per_page: 100 }).then(page => {
-                setAssociations(page.records)
-                setActiveAssociation(previous => page.records.some(row => row.id === previous) ? previous : page.records[0]?.id ?? null)
+            read(insuranceApi.patient.associations(scoped, patientId, { per_page: 100 }), rows => {
+                setAssociations(rows)
+                setActiveAssociation(previous => rows.some(row => row.id === previous) ? previous : rows[0]?.id ?? null)
             }),
         ]
-        if (access.catalogView) tasks.push(insuranceApi.catalog.insurers(options, { active: true, per_page: 100 }).then(page => setInsurers(page.records)))
-        if (access.estimateView) tasks.push(insuranceApi.patient.estimates(options, patientId).then(page => setEstimates(page.records)))
-        if (access.patientDocumentsView) tasks.push(insuranceApi.patient.documents(options, patientId).then(page => setDocuments(page.records)))
+        if (access.catalogView) tasks.push(read(insuranceApi.catalog.insurers(scoped, { active: true, per_page: 100 }), setInsurers))
+        if (access.estimateView) tasks.push(read(insuranceApi.patient.estimates(scoped, patientId), setEstimates))
+        if (access.patientDocumentsView) tasks.push(read(insuranceApi.patient.documents(scoped, patientId), setDocuments))
         const results = await Promise.allSettled(tasks)
+        if (signal.aborted) return
         const failed = results.find(result => result.status === 'rejected')
         if (failed?.status === 'rejected') setError(errorText(failed.reason))
         setLoading(false)
-    }, [access, options, patientId])
+    }, [access, options, patientId, startPatientLoad])
     useEffect(() => { void load() }, [load])
 
     if (!options) return <p role="status" className="rounded-md border border-dashed border-clinic-line p-5 text-sm text-clinic-muted">Insurance records require an active clinic session.</p>

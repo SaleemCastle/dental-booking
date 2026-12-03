@@ -10,6 +10,7 @@ export const sidebarTabs = [
     'User & Role Management',
     'Reports',
     'Insurance',
+    'Stock',
 ]
 export enum Tabs {
     Dashboard = 'Dashboard',
@@ -23,6 +24,7 @@ export enum Tabs {
     UserManagement = 'User & Role Management',
     Reports = 'Reports',
     Insurance = 'Insurance',
+    Stock = 'Stock',
 }
 
 export const patientDataHeadings = [
