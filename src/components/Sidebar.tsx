@@ -1,14 +1,18 @@
 import React, { useState } from 'react'
 import Link from 'next/link'
 import { BsFillCalendar3RangeFill, BsPersonRolodex } from 'react-icons/bs'
-import { BiSolidReport } from "react-icons/bi";
-import { RiToothFill, RiMenuSearchFill  } from "react-icons/ri";
+import { BiSolidReport } from 'react-icons/bi'
+import { RiToothFill, RiMenuSearchFill } from 'react-icons/ri'
 import { Tabs } from '../Constants'
 import { IoSettings } from 'react-icons/io5'
-import { GiReceiveMoney } from "react-icons/gi";
+import { GiReceiveMoney } from 'react-icons/gi'
 import { Transition } from '@headlessui/react'
-import { FaShieldHeart, FaUsersGear  } from "react-icons/fa6";
-import { TbMessagesFilled, TbBuildingWarehouse, TbLayoutDashboardFilled } from "react-icons/tb";
+import { FaShieldHeart, FaUsersGear } from 'react-icons/fa6'
+import {
+    TbMessagesFilled,
+    TbBuildingWarehouse,
+    TbLayoutDashboardFilled,
+} from 'react-icons/tb'
 import { AppModule, NavigationModule } from '../lib/permissions'
 import type { CurrentClinic } from '../lib/auth-session'
 
