@@ -1,4 +1,4 @@
-import { apiClient } from '../lib/api'
+import { apiClient, apiRequestWithSignal } from '../lib/api'
 
 export type AppointmentStatus =
     | 'scheduled'
@@ -176,12 +176,25 @@ export const getAppointments = async (date?: string) => {
         normalizeAppointment,
     )
 }
-export const getAppointment = async (appointmentId: number) =>
-    unwrapAppointment(
-        await apiClient.getData<AppointmentResponse>(
-            `/api/appointments/${appointmentId}`,
-        ),
-    )
+export const getAppointment = async (
+    appointmentId: number,
+    scope?: { clinicId: number; signal: AbortSignal },
+) => {
+    const url = `/api/appointments/${appointmentId}`
+    const data = scope
+        ? (
+              await apiRequestWithSignal<AppointmentResponse>(
+                  {
+                      method: 'get',
+                      url,
+                      headers: { 'X-Tenant-Id': scope.clinicId },
+                  },
+                  scope.signal,
+              )
+          ).data
+        : await apiClient.getData<AppointmentResponse>(url)
+    return unwrapAppointment(data)
+}
 export const createAppointment = async (payload: AppointmentPayload) =>
     unwrapAppointment(
         await apiClient.postData<AppointmentResponse>(

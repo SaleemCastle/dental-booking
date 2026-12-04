@@ -2,6 +2,8 @@ import { Tabs } from '../Constants'
 import { AuthUser } from './auth-session'
 
 export type Permission =
+    | 'staff_notifications.view'
+    | 'staff_notifications.mark_read'
     | 'dashboard.view'
     | 'appointments.view'
     | 'appointments.create'
@@ -637,6 +639,21 @@ export const getMessagingPermissions = (user: AuthUser | null) => {
         internalReceive: clinic && grants.has('messaging.internal.receive'),
         patientSend: staff && grants.has('messaging.patient.send'),
         consentManage: staff && grants.has('messaging.preferences.manage'),
+    }
+}
+
+export const getStaffNotificationPermissions = (user: AuthUser | null) => {
+    const roles = getNamedValues(user?.roles, ['slug'])
+    const grants = user ? extractUserPermissions(user).permissions : new Set<string>()
+    const view = Boolean(
+        user?.current_tenant_id &&
+            !roles.includes('patient') &&
+            grants.has('staff_notifications.view'),
+    )
+    return {
+        view,
+        markRead: view && grants.has('staff_notifications.mark_read'),
+        openAppointment: view && grants.has('appointments.view'),
     }
 }
 
