@@ -1,12 +1,14 @@
 import React, { useState } from 'react'
 import Link from 'next/link'
-import { BsFillCalendar3EventFill, BsPersonFill } from 'react-icons/bs'
+import { BsFillCalendar3RangeFill, BsPersonRolodex } from 'react-icons/bs'
+import { BiSolidReport } from "react-icons/bi";
+import { RiToothFill, RiMenuSearchFill  } from "react-icons/ri";
 import { Tabs } from '../Constants'
-import { AiOutlineMessage } from 'react-icons/ai'
 import { IoSettings } from 'react-icons/io5'
-import { MdDashboard, MdPayment } from 'react-icons/md'
+import { GiReceiveMoney } from "react-icons/gi";
 import { Transition } from '@headlessui/react'
-import { FiBox, FiClipboard, FiShield } from 'react-icons/fi'
+import { FaShieldHeart, FaUsersGear  } from "react-icons/fa6";
+import { TbMessagesFilled, TbBuildingWarehouse, TbLayoutDashboardFilled } from "react-icons/tb";
 import { AppModule, NavigationModule } from '../lib/permissions'
 import type { CurrentClinic } from '../lib/auth-session'
 
@@ -16,26 +18,29 @@ const getIcons = (tab: Tabs, active: boolean) => {
     } font-medium`
     switch (tab) {
         case Tabs.Calendar:
-            return <BsFillCalendar3EventFill className={iconClass} />
+            return <BsFillCalendar3RangeFill className={iconClass} />
         case Tabs.Messages:
-            return <AiOutlineMessage className={iconClass} />
+            return <TbMessagesFilled className={iconClass} />
         case Tabs.Dashboard:
+            return <TbLayoutDashboardFilled className={iconClass} />
         case Tabs.Reports:
-            return <MdDashboard className={iconClass} />
+            return <BiSolidReport className={iconClass} />
         case Tabs.PatientList:
-            return <BsPersonFill className={iconClass} />
+            return <BsPersonRolodex className={iconClass} />
         case Tabs.Treatments:
-            return <FiClipboard className={iconClass} />
+            return <RiToothFill className={iconClass} />
         case Tabs.PaymentInformation:
-            return <MdPayment className={iconClass} />
+            return <GiReceiveMoney className={iconClass} />
         case Tabs.Settings:
             return <IoSettings className={iconClass} />
         case Tabs.AuditLogs:
+            return <RiMenuSearchFill className={iconClass} />
         case Tabs.UserManagement:
+            return <FaUsersGear className={iconClass} />
         case Tabs.Insurance:
-            return <FiShield className={iconClass} />
+            return <FaShieldHeart className={iconClass} />
         case Tabs.Stock:
-            return <FiBox className={iconClass} />
+            return <TbBuildingWarehouse className={iconClass} />
     }
 }
 
