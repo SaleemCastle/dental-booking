@@ -43,13 +43,16 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest, delayRequest }) => 
     })
     let socket, send
     const errors = []
+    const observedRequests = []
     const requests = []
     const cancelledRequests = new Set()
-    const cleanup = async () => {
+    const cleanup = async ({ closeBrowser = true } = {}) => {
         if (socket?.readyState === WebSocket.OPEN) {
-            try {
-                await send('Browser.close')
-            } catch {}
+            if (closeBrowser) {
+                try {
+                    await send('Browser.close')
+                } catch {}
+            }
         }
         socket?.close()
         browser.kill()
@@ -117,11 +120,10 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest, delayRequest }) => 
                 item.error
                     ? waiter.reject(new Error(JSON.stringify(item.error)))
                     : waiter.resolve(item.result)
-            } else if (
-                item.method === 'Network.requestWillBeSent' &&
-                item.params.request.url.startsWith(`${apiOrigin}/`)
-            ) {
-                requests.push(item.params.request)
+            } else if (item.method === 'Network.requestWillBeSent') {
+                observedRequests.push(item.params.request)
+                if (item.params.request.url.startsWith(`${apiOrigin}/`))
+                    requests.push(item.params.request)
             } else if (item.method === 'Runtime.exceptionThrown')
                 errors.push(
                     item.params.exceptionDetails.exception?.description ??
@@ -261,17 +263,28 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest, delayRequest }) => 
                 )
             return result.result.value
         }
-        const wait = async (expression, timeout = 30000) => {
+        let currentStep = 'browser setup'
+        const setStep = step => {
+            currentStep = step
+        }
+        const wait = async (expression, timeout = 10000) => {
+            const deadline = Date.now() + timeout
             for (
                 let attempt = 0;
-                attempt < Math.ceil(timeout / 100);
+                Date.now() < deadline;
                 attempt++
             ) {
                 if (await evaluate(`Boolean(${expression})`)) return
                 await delay(100)
             }
+            const activeElement = await evaluate(
+                `(() => { const e = document.activeElement; return e ? {tag:e.tagName, label:e.getAttribute('aria-label'), text:e.textContent?.trim().slice(0,100), role:e.getAttribute('role')} : null })()`,
+            )
+            const dialog = await evaluate(
+                `(() => { const e = document.querySelector('[role="dialog"]'); return e ? {visible:!!(e.offsetWidth || e.offsetHeight), text:e.innerText.slice(0,200)} : null })()`,
+            )
             throw new Error(
-                `Timed out: ${expression}\n${await evaluate(
+                `Timed out after ${timeout}ms at step "${currentStep}". Expected: ${expression}\nActive element: ${JSON.stringify(activeElement)}\nDialog: ${JSON.stringify(dialog)}\nRecent API requests: ${JSON.stringify(observedRequests.slice(-10).map(({url,method})=>({url,method})))}\n${await evaluate(
                     'document.body.innerText',
                 )}\n${errors.join('\n')}`,
             )
@@ -302,7 +315,9 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest, delayRequest }) => 
             delay,
             errors,
             requests,
+            observedRequests,
             cancelledRequests,
+            setStep,
             close: cleanup,
         }
     } catch (error) {

@@ -44,8 +44,38 @@ const {
     canAccessModuleId,
     getAuthorizedNavigationModules,
     getFirstAuthorizedModuleId,
+    getStaffNotificationPermissions,
     getUserPermissionSet,
 } = permissions
+
+const staff = {
+    current_tenant_id: 12,
+    roles: [{ slug: 'admin', permissions: ['staff_notifications.view'] }],
+    abilities: ['staff_notifications.view'],
+}
+const inboxGrants = ['staff_notifications.view', 'staff_notifications.mark_read', 'appointments.view']
+assert.deepEqual(
+    getStaffNotificationPermissions({ ...staff, permissions: inboxGrants }),
+    { view: true, markRead: true, openAppointment: true },
+)
+assert.deepEqual(
+    getStaffNotificationPermissions({
+        ...staff,
+        permissions: ['staff_notifications.view', '*.mark_read', 'appointments.*'],
+    }),
+    { view: true, markRead: false, openAppointment: false },
+)
+for (const user of [
+    { ...staff, permissions: ['*', 'staff_notifications.*', '*.view', 'staff_notifications.mark_read'] },
+    { ...staff, current_tenant_id: undefined, permissions: inboxGrants },
+    { ...staff, roles: ['patient'], permissions: inboxGrants },
+]) {
+    assert.deepEqual(getStaffNotificationPermissions(user), {
+        view: false,
+        markRead: false,
+        openAppointment: false,
+    })
+}
 
 const admin = { roles: [{ name: 'admin', slug: 'admin' }] }
 const receptionist = { roles: [{ name: 'receptionist' }] }

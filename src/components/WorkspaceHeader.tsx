@@ -6,7 +6,7 @@ import {
     FiChevronRight,
     FiLogOut,
 } from 'react-icons/fi'
-import { AppModule } from '../lib/permissions'
+import { AppModule, getStaffNotificationPermissions } from '../lib/permissions'
 import {
     AuthUser,
     CurrentClinic,
@@ -18,6 +18,7 @@ import { formatModuleLabel } from '../utils'
 import ActionButton from './ActionButton'
 import Searchbar from './Searchbar'
 import UserAvatar from './UserAvatar'
+import StaffNotificationCenter from './StaffNotificationCenter'
 import { getUserAvatarUrl } from '../lib/user-avatar'
 
 const WorkspaceHeader = ({
@@ -48,6 +49,7 @@ const WorkspaceHeader = ({
     const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false)
     const displayName = getAuthUserDisplayName(user)
     const displayEmail = getAuthUserEmail(user)
+    const notifications = getStaffNotificationPermissions(user)
 
     return (
         <header className="relative z-20 flex h-16 items-center border-b border-clinic-line bg-white px-4 sm:px-6">
@@ -127,6 +129,19 @@ const WorkspaceHeader = ({
                             containerStyles="rounded-full"
                         />
                     </>
+                )}
+                {notifications.view && currentTenant && (
+                    <StaffNotificationCenter
+                        key={JSON.stringify([
+                            currentTenant.id,
+                            user.id,
+                            user.roles,
+                            user.permissions,
+                        ])}
+                        clinicId={currentTenant.id}
+                        canMarkRead={notifications.markRead}
+                        canOpenAppointment={notifications.openAppointment}
+                    />
                 )}
                 <div className="relative">
                     <button

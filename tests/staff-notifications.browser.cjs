@@ -1,0 +1,390 @@
+const assert = require('node:assert/strict')
+const { openBrowser } = require('./browser-session.cjs')
+
+const origin = process.env.NOTIFICATIONS_TEST_URL || 'http://localhost:3000'
+const apiOrigin =
+    new URL(process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:10000').origin
+const configuredOrigin = new URL(
+    process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:10000',
+).origin
+if (
+    process.env.NOTIFICATIONS_TEST_API_URL &&
+    new URL(process.env.NOTIFICATIONS_TEST_API_URL).origin !== configuredOrigin
+) {
+    throw new Error(
+        `Notification browser harness origin does not match Next.js backend origin: ${process.env.NOTIFICATIONS_TEST_API_URL} vs ${process.env.NEXT_PUBLIC_BACKEND_URL}`,
+    )
+}
+const inbox = '/api/staff-notifications'
+const grants = [
+    'staff_notifications.view',
+    'staff_notifications.mark_read',
+    'appointments.view',
+]
+const timestamp = '2026-12-03T14:00:00.000000Z'
+const record = (id, target = 17) => ({
+    id,
+    type: 'appointment.activity',
+    target: { kind: 'appointment', id: target },
+    created_at: timestamp,
+    read_at: null,
+})
+const records = {
+    37: Array.from({ length: 51 }, (_, index) => record(51 - index)),
+    42: [record(51, 20)],
+}
+const clinic = id => ({
+    id,
+    name: `Clinic ${id}`,
+    slug: `clinic-${id}`,
+    active: true,
+})
+const deferred = () => {
+    let release
+    const done = new Promise(resolve => (release = resolve))
+    return { done, release }
+}
+
+let clinicId = 37
+let permissions = grants
+let inboxStatus
+let countStatus
+let writeStatus
+let appointmentStatus
+let hold
+let delayed = []
+const writes = []
+const reads = []
+let browser
+
+const serve = async ({ method, url, headers, rawPostData }) => {
+    if (url.pathname === '/api/user')
+        return {
+            data: {
+                id: 91,
+                name: 'Staff member',
+                current_tenant_id: clinicId,
+                email_verified_at: timestamp,
+                roles: [{ id: 7, slug: 'admin' }],
+                permissions,
+            },
+        }
+    if (url.pathname === '/api/tenants')
+        return { data: { tenants: [clinic(37), clinic(42)] } }
+    if (url.pathname === '/api/appointments')
+        return { data: { appointments: [] } }
+    if (url.pathname === '/api/dentists') return { data: { dentists: [] } }
+    if (url.pathname === '/api/appointment-locations')
+        return { data: { rooms: [] } }
+    if (
+        url.pathname.startsWith(inbox) ||
+        url.pathname.startsWith('/api/appointments/')
+    ) {
+        const requestClinic = Number(
+            Object.entries(headers).find(
+                ([name]) => name.toLowerCase() === 'x-tenant-id',
+            )?.[1],
+        )
+        assert.ok(
+            records[requestClinic],
+            'Each request pins the verified clinic',
+        )
+        const entries = records[requestClinic]
+        const count = () => entries.filter(row => row.read_at === null).length
+        if (method === 'POST') {
+            assert.ok(!rawPostData, 'Mark-read requests have empty bodies')
+            writes.push({ path: url.pathname, clinic: requestClinic })
+            if (writeStatus)
+                return { status: writeStatus, message: 'Private source name' }
+            if (url.pathname === `${inbox}/read-all`) {
+                const marked_count = count()
+                entries.forEach(row => (row.read_at ||= timestamp))
+                // The server reports a new arrival after the bulk cutoff.
+                entries.unshift(record(52))
+                return { data: { marked_count, unread_count: count() } }
+            }
+            const row = entries.find(
+                item => url.pathname === `${inbox}/${item.id}/read`,
+            )
+            assert.ok(row, 'The single-read URL addresses an inbox row ID')
+            row.read_at ||= timestamp
+            return { data: { id: row.id, read_at: row.read_at } }
+        }
+        assert.equal(method, 'GET')
+        reads.push({ path: url.pathname, clinic: requestClinic })
+        let result
+        if (url.pathname === inbox) {
+            const filter = url.searchParams.get('filter')
+            const page = Number(url.searchParams.get('page'))
+            assert.ok(['all', 'unread'].includes(filter) && page >= 1)
+            assert.equal(url.searchParams.get('per_page'), '50')
+            const visible =
+                filter === 'all'
+                    ? entries
+                    : entries.filter(row => row.read_at === null)
+            const data = visible.slice((page - 1) * 50, page * 50)
+            const lastPage = Math.max(1, Math.ceil(visible.length / 50))
+            result = inboxStatus
+                ? { status: inboxStatus }
+                : {
+                      data,
+                      meta: {
+                          pagination: {
+                              currentPage: page,
+                              perPage: 50,
+                              total: visible.length,
+                              lastPage,
+                              from: data.length ? (page - 1) * 50 + 1 : null,
+                              to: data.length
+                                  ? (page - 1) * 50 + data.length
+                                  : null,
+                              hasMorePages: page < lastPage,
+                          },
+                      },
+                  }
+        } else if (url.pathname === `${inbox}/unread-count`) {
+            result = countStatus
+                ? { status: countStatus }
+                : { data: { unread_count: count() } }
+        } else {
+            const id = Number(url.pathname.split('/').pop())
+            assert.ok(entries.some(row => row.target.id === id))
+            result = appointmentStatus
+                ? { status: appointmentStatus, message: 'Private source name' }
+                : {
+                      data: {
+                          appointment: {
+                              id,
+                              patient_id: 9,
+                              dentist_id: 8,
+                              patientName: `Synthetic patient ${requestClinic}`,
+                              appointment_date_time: timestamp,
+                              status: 'scheduled',
+                          },
+                      },
+                  }
+        }
+        if (
+            hold?.clinic === requestClinic &&
+            hold.paths.includes(url.pathname)
+        ) {
+            delayed.push(url.pathname)
+            await hold.gate.done
+        }
+        return result
+    }
+    throw new Error(`Unexpected API request: ${method} ${url.pathname}`)
+}
+
+;(async () => {
+    browser = await openBrowser({ origin, apiOrigin, onRequest: serve })
+    const { send, wait, evaluate, click, delay } = browser
+    const backendOrigin = await evaluate(
+        'window.__NEXT_DATA__?.runtimeConfig?.publicRuntimeConfig?.backendUrl ?? null',
+    )
+    const browserOrigin = await evaluate(
+        'document.querySelector("script[src*=\\\"_next\\\"]")?.src ?? location.origin',
+    )
+    const observedBackendRequests = browser.observedRequests.filter(
+        request => new URL(request.url).origin !== origin,
+    )
+    console.log(
+        `Browser runtime ${JSON.stringify({ pageOrigin: origin, configuredBackendOrigin: apiOrigin, backendRequestSample: observedBackendRequests[0]?.url, emittedPublicRuntimeConfig: backendOrigin, loadedPageScript: browserOrigin })}`,
+    )
+    const actualBackendOrigin = observedBackendRequests[0]
+        ? new URL(observedBackendRequests[0].url).origin
+        : apiOrigin
+    assert.equal(actualBackendOrigin, apiOrigin)
+    browser.setStep('session and server unread badge')
+    const text = value =>
+        `document.body.innerText.includes(${JSON.stringify(value)})`
+    const bell = `document.querySelector('button[aria-label^="Notifications"]')`
+    const focused = value =>
+        `document.activeElement.getAttribute('aria-label') === ${JSON.stringify(
+            value,
+        )}`
+    const rowCount = count =>
+        `document.querySelectorAll('[role=dialog] li').length === ${count}`
+    const key = async (name, code) => {
+        for (const type of ['rawKeyDown', 'keyUp']) {
+            await send('Input.dispatchKeyEvent', {
+                type,
+                key: name,
+                code: name,
+                windowsVirtualKeyCode: code,
+            })
+        }
+    }
+    const refreshSession = () =>
+        evaluate("window.dispatchEvent(new Event('api:forbidden'))")
+    const waitForDelayed = async (...paths) => {
+        for (let attempt = 0; attempt < 100; attempt++) {
+            if (paths.every(path => delayed.includes(path))) return
+            await delay(100)
+        }
+        assert.fail(`Expected delayed requests for ${paths.join(', ')}`)
+    }
+
+    await send('Page.navigate', { url: `${origin}/?tab=calendar` })
+    await wait(
+        `${bell}?.getAttribute('aria-label') === 'Notifications, 51 unread'`,
+    )
+    assert.ok(
+        browser.observedRequests.some(request => new URL(request.url).origin === apiOrigin),
+        `Browser issued API requests to effective origin ${apiOrigin}`,
+    )
+    await evaluate(`${bell}.focus()`)
+    await key('Enter', 13)
+    browser.setStep('open notification dialog with keyboard')
+    await wait(
+        "document.querySelector('[role=dialog]')?.getAttribute('aria-modal') === 'true'",
+    )
+    const focusedOnOpen = await evaluate(
+        'document.activeElement?.closest?.(\'[role="dialog"]\') !== null',
+    )
+    assert.equal(focusedOnOpen, true, 'Initial focus is within the visible dialog')
+    await key('Tab', 9)
+    await wait(
+        'document.activeElement?.closest?.(\'[role="dialog"]\') !== null',
+    )
+    assert.equal(
+        await evaluate(
+            'document.querySelector(\'[role="dialog"]\').contains(document.activeElement)',
+        ),
+        true,
+        'Keyboard focus remains inside the dialog',
+    )
+    browser.setStep('feed pagination')
+    await wait(text('Page 1 of 2'))
+    await click('Next')
+    await wait(text('Page 2 of 2'))
+    await wait(rowCount(1))
+    await click('Unread')
+    browser.setStep('unread filter')
+    await wait(text('Page 1 of 2'))
+    await wait(
+        "document.querySelector('button[aria-pressed=true]').textContent.trim() === 'Unread'",
+    )
+    await click('Open')
+    browser.setStep('open appointment target')
+    await wait(text('Synthetic patient 37'))
+    assert.equal(writes.length, 0, 'Opening is read-only')
+    await click('Back to notifications')
+    await wait(
+        "document.activeElement?.getAttribute('aria-label') === 'Close notifications'",
+    )
+
+    appointmentStatus = 403
+    await click('Open')
+    await wait(text('This appointment is unavailable.'))
+    assert.equal(await evaluate(text('Private source name')), false)
+    assert.equal(await evaluate(text('Synthetic patient 37')), false)
+    await click('Back to notifications')
+    appointmentStatus = 404
+    await click('Open')
+    await wait(text('This appointment is unavailable.'))
+    assert.equal(await evaluate(text('Retry appointment')), false)
+    await click('Back to notifications')
+    appointmentStatus = undefined
+
+    await click('Next')
+    await wait(text('Page 2 of 2'))
+    await click('Mark read')
+    await wait(text('50 unread'))
+    await wait(rowCount(50))
+    assert.deepEqual(writes[0], { path: `${inbox}/1/read`, clinic: 37 })
+    await click('Mark all read')
+    await wait(text('1 unread'))
+    await wait(rowCount(1))
+    assert.deepEqual(writes[1], { path: `${inbox}/read-all`, clinic: 37 })
+    await click('Mark read')
+    await wait(text('No unread notifications.'))
+    await key('Escape', 27)
+    await wait(focused('Notifications, 0 unread'))
+    assert.equal(
+        await evaluate("Boolean(document.querySelector('[role=dialog]'))"),
+        false,
+    )
+
+    inboxStatus = 500
+    countStatus = 500
+    await click('Notifications, 0 unread')
+    await wait(text('Could not load notifications.'))
+    await wait(text('Could not load the unread count.'))
+    inboxStatus = countStatus = undefined
+    await click('Retry notifications')
+    await wait(text('No unread notifications.'))
+    await click('Close notifications')
+
+    hold = {
+        clinic: 37,
+        paths: [inbox, `${inbox}/unread-count`],
+        gate: deferred(),
+    }
+    browser.setStep('clinic switch with delayed inbox responses')
+    await click('Notifications, 0 unread')
+    await wait(text('Loading notifications'))
+    await waitForDelayed(...hold.paths)
+    clinicId = 42
+    await refreshSession()
+    await wait(text('Clinic 42'))
+    await wait(
+        `${bell}?.getAttribute('aria-label') === 'Notifications, 1 unread'`,
+    )
+    hold.gate.release()
+    hold = undefined
+    await click('Notifications, 1 unread')
+    await wait(rowCount(1))
+    await click('Open')
+    await wait(text('Synthetic patient 42'))
+    assert.equal(await evaluate(text('Synthetic patient 37')), false)
+    await click('Back to notifications')
+    assert.ok(
+        browser.cancelledRequests.size > 0,
+        'Old clinic requests are cancelled',
+    )
+
+    writeStatus = 403
+    await click('Mark read')
+    await wait(text('Changing notification read status is unavailable'))
+    await wait(rowCount(1))
+    assert.equal(await evaluate(text('Mark all read')), false)
+    assert.equal(await evaluate(text('1 unread')), true)
+    writeStatus = undefined
+
+    delayed = []
+    hold = { clinic: 42, paths: ['/api/appointments/20'], gate: deferred() }
+    browser.setStep('grant revocation with delayed appointment response')
+    await click('Open')
+    await waitForDelayed(...hold.paths)
+    permissions = ['staff_notifications.*', 'appointments.view']
+    await refreshSession()
+    await wait(`!${bell} && !document.querySelector('[role=dialog]')`)
+    hold.gate.release()
+    hold = undefined
+    await delay(300)
+    assert.equal(await evaluate(text('Synthetic patient 42')), false)
+
+    countStatus = 403
+    permissions = ['staff_notifications.view', 'appointments.view']
+    await refreshSession()
+    const countsBefore = reads.length
+    await click('Notifications')
+    await wait(text('Notifications are unavailable for your account.'))
+    assert.equal(await evaluate(text('1 unread')), false)
+    assert.ok(
+        reads
+            .slice(countsBefore - 1)
+            .some(request => request.path === `${inbox}/unread-count`),
+    )
+    assert.deepEqual(browser.errors, [])
+    console.log('Staff notifications browser checks passed')
+})()
+    .catch(error => {
+        console.error(error)
+        process.exitCode = 1
+    })
+    .finally(async () => {
+        hold?.gate.release()
+        await browser?.close({ closeBrowser: false })
+    })

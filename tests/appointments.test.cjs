@@ -906,6 +906,9 @@ const main = async () => {
 
     let detailState
     const Details = compileModule('components/AppointmentDetails.tsx', {
+        './AppointmentSummary': compileModule('components/AppointmentSummary.tsx', {
+            '../lib/appointment-workflow': workflow,
+        }),
         '../hooks/appointments': {
             useAppointment: () => detailState,
             useAppointmentMutationSync: () => async () => {},
