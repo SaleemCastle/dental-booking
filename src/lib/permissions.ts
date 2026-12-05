@@ -89,6 +89,7 @@ export type Permission =
     | 'treatments.delete'
     | 'messages.view'
     | 'messaging.internal.send'
+    | 'messaging.internal.view'
     | 'messaging.internal.receive'
     | 'messaging.patient.send'
     | 'messaging.preferences.manage'
@@ -636,7 +637,10 @@ export const getMessagingPermissions = (user: AuthUser | null) => {
     return {
         admin: clinic && roles.includes('admin'),
         internalSend: clinic && grants.has('messaging.internal.send'),
-        internalReceive: clinic && grants.has('messaging.internal.receive'),
+        internalReceive:
+            clinic &&
+            (grants.has('messaging.internal.receive') ||
+                grants.has('messaging.internal.view')),
         patientSend: staff && grants.has('messaging.patient.send'),
         consentManage: staff && grants.has('messaging.preferences.manage'),
     }
@@ -645,6 +649,11 @@ export const getMessagingPermissions = (user: AuthUser | null) => {
 export const getStaffNotificationPermissions = (user: AuthUser | null) => {
     const roles = getNamedValues(user?.roles, ['slug'])
     const grants = user ? extractUserPermissions(user).permissions : new Set<string>()
+    const exactTaskView = grants.has('tasks.view')
+    const internalMessageView =
+        grants.has('messaging.internal.view') ||
+        grants.has('messaging.internal.receive') ||
+        grants.has('messaging.internal.send')
     const view = Boolean(
         user?.current_tenant_id &&
             !roles.includes('patient') &&
@@ -654,6 +663,8 @@ export const getStaffNotificationPermissions = (user: AuthUser | null) => {
         view,
         markRead: view && grants.has('staff_notifications.mark_read'),
         openAppointment: view && grants.has('appointments.view'),
+        openMessage: view && internalMessageView,
+        openTask: view && exactTaskView && grants.has('dashboard.view'),
     }
 }
 

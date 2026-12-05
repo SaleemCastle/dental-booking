@@ -84,6 +84,29 @@ const run = async () => {
         }),
         null,
     )
+    for (const [type, kind] of [
+        ['message.received', 'conversation_thread'],
+        ['task.assigned', 'task'],
+        ['task.reassigned', 'task'],
+        ['task.due_date_changed', 'task'],
+    ]) {
+        assert.deepEqual(
+            service.getStaffNotificationTarget({
+                ...record,
+                type,
+                target: { kind, id: 29 },
+            }),
+            { kind, id: 29 },
+        )
+    }
+    assert.equal(
+        service.getStaffNotificationTarget({
+            ...record,
+            type: 'message.received',
+            target: { kind: 'task', id: 29 },
+        }),
+        null,
+    )
     response = { data: { unread_count: 0 } }
     assert.equal(await service.getStaffNotificationCount(8, signal), 0)
     response = { data: { count: 2 } }
@@ -109,9 +132,52 @@ const run = async () => {
         },
     ])
 
+    const sourceReads = []
+    const scopedApi = {
+        apiClient: {
+            getData: async () => ({ thread: { id: 9, patient_id: null } }),
+        },
+        apiRequestWithSignal: async (config, requestSignal) => {
+            sourceReads.push({ config, signal: requestSignal })
+            if (config.url === '/api/tasks/29')
+                return { data: { task: { id: 29 } } }
+            return { data: { thread: { id: 9, patient_id: null } } }
+        },
+    }
+    const messaging = compile('services/messaging.ts', {
+        '../lib/api': scopedApi,
+        '../lib/user-avatar': { getUserAvatarUrl: () => undefined },
+    })
+    const tasks = compile('services/tasks.ts', { '../lib/api': scopedApi })
+    const thread = await messaging.getConversation(9, {
+        clinicId: 42,
+        signal,
+    })
+    assert.equal(thread.id, 9)
+    assert.deepEqual(await tasks.getTask(29, { clinicId: 42, signal }), {
+        id: 29,
+    })
+    assert.deepEqual(
+        sourceReads.map(({ config }) => ({
+            url: config.url,
+            tenant: config.headers['X-Tenant-Id'],
+        })),
+        [
+            { url: '/api/conversation-threads/9', tenant: 42 },
+            { url: '/api/tasks/29', tenant: 42 },
+        ],
+    )
+    await assert.rejects(
+        tasks.getTask(30, { clinicId: 42, signal }),
+        /identity does not match/,
+    )
+
     const Center = compile('components/StaffNotificationCenter.tsx', {
+        'next/router': { useRouter: () => ({ push: async () => true }) },
         '../lib/api': api,
         '../services/appointments': {},
+        '../services/messaging': {},
+        '../services/tasks': {},
         '../services/staff-notifications': service,
         './AppointmentDialog': {},
         './AppointmentSummary': {},
@@ -121,6 +187,8 @@ const run = async () => {
             clinicId: 8,
             canMarkRead: false,
             canOpenAppointment: true,
+            canOpenMessage: true,
+            canOpenTask: true,
         }),
     )
     assert.match(

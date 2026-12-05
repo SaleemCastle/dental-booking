@@ -1,4 +1,7 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+import { useAuthSession } from '../context/AuthSessionContext'
+import { normalizeAxiosError } from '../lib/api'
+import { getTask, Task } from '../services/tasks'
 import type { AssignedTaskWorklist } from '../hooks/tasks'
 import {
     isOpenTask,
@@ -18,11 +21,18 @@ const AssignedTasks = ({
     worklist,
     onOpenPatient,
     onOpenAppointment,
+    focusTaskId,
 }: {
     worklist: AssignedTaskWorklist
     onOpenPatient?: (id: number) => void
     onOpenAppointment: (id: number) => void
+    focusTaskId?: number
 }) => {
+    const { currentTenant } = useAuthSession()
+    const [focusedTask, setFocusedTask] = useState<Task>()
+    const [focusedTaskState, setFocusedTaskState] = useState<
+        'loading' | 'loaded' | 'unavailable' | 'error'
+    >('loading')
     const {
         canView,
         canUpdate,
@@ -38,6 +48,34 @@ const AssignedTasks = ({
     } = worklist
     const busy = pendingId !== null
     const filtered = worklist.due !== 'all' || Boolean(worklist.taskStatus)
+    useEffect(() => {
+        if (!focusTaskId || !worklist.canView || !currentTenant) {
+            setFocusedTask(undefined)
+            return
+        }
+        const request = new AbortController()
+        setFocusedTask(undefined)
+        setFocusedTaskState('loading')
+        getTask(focusTaskId, {
+            clinicId: currentTenant.id,
+            signal: request.signal,
+        }).then(
+            result => {
+                if (!request.signal.aborted && result.id === focusTaskId) {
+                    setFocusedTask(result)
+                    setFocusedTaskState('loaded')
+                }
+            },
+            cause => {
+                if (request.signal.aborted) return
+                const status = normalizeAxiosError(cause).statusCode
+                setFocusedTaskState(
+                    status === 403 || status === 404 ? 'unavailable' : 'error',
+                )
+            },
+        )
+        return () => request.abort()
+    }, [currentTenant, focusTaskId, worklist.canView])
     return (
         <section
             aria-label="Assigned tasks"
@@ -69,6 +107,36 @@ const AssignedTasks = ({
                 </p>
             ) : (
                 <div className="space-y-4 p-5">
+                    {focusTaskId && (
+                        <section
+                            aria-label="Selected task"
+                            className="rounded-md border border-clinic-blue/30 bg-clinic-sky p-4">
+                            <h3 className="font-bold">Selected task</h3>
+                            {focusedTask && focusedTask.id === focusTaskId ? (
+                                <>
+                                    <p className="mt-2 whitespace-pre-wrap break-words text-sm">
+                                        {focusedTask.description}
+                                    </p>
+                                    <p className="mt-1 text-xs text-clinic-muted">
+                                        Due {focusedTask.due_date} ·{' '}
+                                        {focusedTask.status.replace('_', ' ')}
+                                    </p>
+                                </>
+                            ) : focusedTaskState === 'unavailable' ? (
+                                <p role="alert" className="mt-2 text-sm">
+                                    This task is unavailable.
+                                </p>
+                            ) : focusedTaskState === 'error' ? (
+                                <p role="alert" className="mt-2 text-sm">
+                                    Could not load this task.
+                                </p>
+                            ) : focusedTaskState === 'loaded' ? null : (
+                                <p role="status" className="mt-2 text-sm">
+                                    Checking task access…
+                                </p>
+                            )}
+                        </section>
+                    )}
                     <div className="flex flex-wrap items-end gap-3">
                         <label
                             className="text-xs font-bold text-clinic-muted"

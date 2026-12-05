@@ -62,15 +62,19 @@ export default function ConversationDetail({
     onSent: () => void
     headingRef: RefObject<HTMLHeadingElement>
 }) {
-    const { user, status, refreshSession } = useAuthSession()
+    const { user, status, refreshSession, currentTenant } = useAuthSession()
     const access = getMessagingPermissions(user)
     const enabled =
         status === 'authenticated' &&
         (access.internalSend || access.internalReceive || access.patientSend)
     const thread = useSWR(
         enabled ? ['conversation', user, id] : null,
-        () => getConversation(id),
-        { shouldRetryOnError: false },
+        () =>
+            getConversation(
+                id,
+                currentTenant ? { clinicId: currentTenant.id } : undefined,
+            ),
+        { shouldRetryOnError: false, revalidateOnFocus: true },
     )
     const [page, setPage] = useState(1)
     const [body, setBody] = useState('')
