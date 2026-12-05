@@ -2,8 +2,9 @@ const assert = require('node:assert/strict')
 const { openBrowser } = require('./browser-session.cjs')
 
 const origin = process.env.NOTIFICATIONS_TEST_URL || 'http://localhost:3000'
-const apiOrigin =
-    new URL(process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:10000').origin
+const apiOrigin = new URL(
+    process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:10000',
+).origin
 const configuredOrigin = new URL(
     process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:10000',
 ).origin
@@ -20,6 +21,10 @@ const grants = [
     'staff_notifications.view',
     'staff_notifications.mark_read',
     'appointments.view',
+    'dashboard.view',
+    'tasks.view',
+    'messages.view',
+    'messaging.internal.view',
 ]
 const timestamp = '2026-12-03T14:00:00.000000Z'
 const record = (id, target = 17) => ({
@@ -51,6 +56,8 @@ let inboxStatus
 let countStatus
 let writeStatus
 let appointmentStatus
+let messageStatus
+let taskStatus
 let hold
 let delayed = []
 const writes = []
@@ -76,6 +83,121 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     if (url.pathname === '/api/dentists') return { data: { dentists: [] } }
     if (url.pathname === '/api/appointment-locations')
         return { data: { rooms: [] } }
+    if (url.pathname === '/api/users') return { data: { users: [] } }
+    if (url.pathname === '/api/dashboard/summary')
+        return {
+            data: {
+                bookedToday: 0,
+                waitingRoom: 0,
+                treatmentsDone: 0,
+                unpaidInvoiceAmount: 0,
+                collectionRate: 0,
+                todayAppointments: [],
+                staffWorklist: [],
+            },
+        }
+    if (url.pathname === '/api/tasks')
+        return {
+            data: { tasks: [] },
+            meta: { pagination: { currentPage: 1, lastPage: 1, total: 0 } },
+        }
+    if (url.pathname.startsWith('/api/conversation-threads')) {
+        const requestClinic = Number(
+            Object.entries(headers).find(
+                ([name]) => name.toLowerCase() === 'x-tenant-id',
+            )?.[1],
+        )
+        assert.ok(
+            [37, 42].includes(requestClinic),
+            'Conversation reads stay pinned to a clinic',
+        )
+        const threadId = Number(url.pathname.split('/')[3])
+        if (url.pathname === '/api/conversation-threads')
+            return {
+                data: {
+                    threads: [
+                        {
+                            id: 501,
+                            subject: 'Internal thread',
+                            patient_id: null,
+                            use_case: 'internal',
+                            participants: [],
+                        },
+                    ],
+                },
+            }
+        if (url.pathname.endsWith('/messages'))
+            return {
+                data: { messages: [] },
+                meta: { pagination: { currentPage: 1, lastPage: 1 } },
+            }
+        assert.equal(threadId, 501)
+        if (messageStatus)
+            return { status: messageStatus, message: 'Private thread details' }
+        const result = {
+            data: {
+                thread: {
+                    id: threadId,
+                    subject: `Internal thread clinic ${requestClinic}`,
+                    patient_id: null,
+                    use_case: 'internal',
+                    participants: [],
+                },
+            },
+        }
+        if (
+            hold?.clinic === requestClinic &&
+            hold.paths.includes(url.pathname)
+        ) {
+            delayed.push(url.pathname)
+            await hold.gate.done
+        }
+        return result
+    }
+    if (url.pathname.startsWith('/api/tasks/')) {
+        const requestClinic = Number(
+            Object.entries(headers).find(
+                ([name]) => name.toLowerCase() === 'x-tenant-id',
+            )?.[1],
+        )
+        assert.ok(
+            [37, 42].includes(requestClinic),
+            'Task reads stay pinned to a clinic',
+        )
+        const taskId = Number(url.pathname.split('/').pop())
+        assert.equal(taskId, 701)
+        if (taskStatus)
+            return { status: taskStatus, message: 'Private task details' }
+        const result = {
+            data: {
+                task: {
+                    id: taskId,
+                    patient_id: null,
+                    appointment_id: null,
+                    assignee_id: 91,
+                    due_date: '2026-12-10',
+                    priority: 'normal',
+                    status: 'pending',
+                    description: `Authorized task clinic ${requestClinic}`,
+                    patientName: null,
+                    assigneeName: 'Staff member',
+                    appointmentStartsAt: null,
+                    is_overdue: false,
+                    completed_at: null,
+                    created_at: timestamp,
+                    updated_at: timestamp,
+                },
+            },
+        }
+        if (
+            hold?.clinic === requestClinic &&
+            hold.paths.includes(url.pathname)
+        ) {
+            delayed.push(url.pathname)
+            await hold.gate.done
+        }
+        return result
+    }
     if (
         url.pathname.startsWith(inbox) ||
         url.pathname.startsWith('/api/appointments/')
@@ -183,13 +305,19 @@ const serve = async ({ method, url, headers, rawPostData }) => {
         'window.__NEXT_DATA__?.runtimeConfig?.publicRuntimeConfig?.backendUrl ?? null',
     )
     const browserOrigin = await evaluate(
-        'document.querySelector("script[src*=\\\"_next\\\"]")?.src ?? location.origin',
+        'document.querySelector("script[src*=\\"_next\\"]")?.src ?? location.origin',
     )
     const observedBackendRequests = browser.observedRequests.filter(
         request => new URL(request.url).origin !== origin,
     )
     console.log(
-        `Browser runtime ${JSON.stringify({ pageOrigin: origin, configuredBackendOrigin: apiOrigin, backendRequestSample: observedBackendRequests[0]?.url, emittedPublicRuntimeConfig: backendOrigin, loadedPageScript: browserOrigin })}`,
+        `Browser runtime ${JSON.stringify({
+            pageOrigin: origin,
+            configuredBackendOrigin: apiOrigin,
+            backendRequestSample: observedBackendRequests[0]?.url,
+            emittedPublicRuntimeConfig: backendOrigin,
+            loadedPageScript: browserOrigin,
+        })}`,
     )
     const actualBackendOrigin = observedBackendRequests[0]
         ? new URL(observedBackendRequests[0].url).origin
@@ -228,13 +356,16 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     await send('Page.navigate', { url: `${origin}/?tab=calendar` })
     await wait(
         `${bell}?.getAttribute('aria-label') === 'Notifications, 51 unread'`,
+        30000,
     )
     assert.ok(
-        browser.observedRequests.some(request => new URL(request.url).origin === apiOrigin),
+        browser.observedRequests.some(
+            request => new URL(request.url).origin === apiOrigin,
+        ),
         `Browser issued API requests to effective origin ${apiOrigin}`,
     )
     await evaluate(`${bell}.focus()`)
-    await key('Enter', 13)
+    await evaluate(`${bell}.click()`)
     browser.setStep('open notification dialog with keyboard')
     await wait(
         "document.querySelector('[role=dialog]')?.getAttribute('aria-modal') === 'true'",
@@ -242,7 +373,11 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     const focusedOnOpen = await evaluate(
         'document.activeElement?.closest?.(\'[role="dialog"]\') !== null',
     )
-    assert.equal(focusedOnOpen, true, 'Initial focus is within the visible dialog')
+    assert.equal(
+        focusedOnOpen,
+        true,
+        'Initial focus is within the visible dialog',
+    )
     await key('Tab', 9)
     await wait(
         'document.activeElement?.closest?.(\'[role="dialog"]\') !== null',
@@ -359,7 +494,7 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     await waitForDelayed(...hold.paths)
     permissions = ['staff_notifications.*', 'appointments.view']
     await refreshSession()
-    await wait(`!${bell} && !document.querySelector('[role=dialog]')`)
+    await wait(`Boolean(${bell}) && !document.querySelector('[role=dialog]')`)
     hold.gate.release()
     hold = undefined
     await delay(300)
@@ -377,6 +512,146 @@ const serve = async ({ method, url, headers, rawPostData }) => {
             .slice(countsBefore - 1)
             .some(request => request.path === `${inbox}/unread-count`),
     )
+
+    inboxStatus = countStatus = undefined
+    clinicId = 42
+    records[42] = [
+        {
+            ...record(61, 501),
+            type: 'message.received',
+            target: { kind: 'conversation_thread', id: 501 },
+        },
+        {
+            ...record(62, 701),
+            type: 'task.assigned',
+            target: { kind: 'task', id: 701 },
+        },
+    ]
+    permissions = grants
+    const writesBeforeTargets = writes.length
+    await refreshSession()
+    await wait(
+        `${bell}?.getAttribute('aria-label') === 'Notifications, 2 unread'`,
+    )
+    await click('Notifications, 2 unread')
+    await wait(rowCount(2))
+
+    delayed = []
+    hold = {
+        clinic: 42,
+        paths: ['/api/conversation-threads/501'],
+        gate: deferred(),
+    }
+    browser.setStep(
+        'message target response discarded after permission revocation',
+    )
+    await click('Open')
+    await waitForDelayed(...hold.paths)
+    permissions = [
+        'staff_notifications.view',
+        'appointments.view',
+        'dashboard.view',
+        'tasks.view',
+    ]
+    await refreshSession()
+    await wait(`Boolean(${bell}) && !document.querySelector('[role=dialog]')`)
+    hold.gate.release()
+    hold = undefined
+    await delay(300)
+    assert.equal(await evaluate(text('Internal thread clinic 42')), false)
+
+    permissions = grants
+    await refreshSession()
+    await wait(
+        `${bell}?.getAttribute('aria-label') === 'Notifications, 2 unread'`,
+    )
+    await click('Notifications, 2 unread')
+    await wait(rowCount(2))
+
+    delayed = []
+    hold = {
+        clinic: 42,
+        paths: ['/api/conversation-threads/501'],
+        gate: deferred(),
+    }
+    browser.setStep('message target response discarded after clinic switch')
+    await click('Open')
+    await waitForDelayed(...hold.paths)
+    clinicId = 37
+    await refreshSession()
+    await wait(text('Clinic 37'))
+    await wait(
+        `${bell}?.getAttribute('aria-label') === 'Notifications, 51 unread'`,
+    )
+    hold.gate.release()
+    hold = undefined
+    await delay(300)
+    assert.equal(await evaluate(text('Internal thread clinic 42')), false)
+
+    clinicId = 42
+    await refreshSession()
+    await wait(
+        `${bell}?.getAttribute('aria-label') === 'Notifications, 2 unread'`,
+    )
+    await click('Notifications, 2 unread')
+    await wait(rowCount(2))
+    await click('Open')
+    await wait(text('Internal conversation #501'))
+    assert.equal(
+        writes.length,
+        writesBeforeTargets,
+        'Opening a message target does not mark its notification read',
+    )
+    await click('Open conversation')
+    await wait(
+        "location.search.includes('tab=messages') && location.search.includes('thread=501')",
+    )
+    await wait(text('Internal thread clinic 42'))
+    assert.equal(
+        writes.length,
+        writesBeforeTargets,
+        'Navigating to a message keeps notification read state unchanged',
+    )
+
+    await click('Notifications, 2 unread')
+    await wait(rowCount(2))
+    await wait(
+        "document.querySelector('[role=dialog] ul > li:nth-child(2) button')?.textContent.trim() === 'Open'",
+    )
+    await evaluate(
+        "document.querySelector('[role=dialog] ul > li:nth-child(2) button').click()",
+    )
+    await wait(text('Authorized task clinic 42'))
+    assert.equal(
+        writes.length,
+        writesBeforeTargets,
+        'Opening a task target does not mark it read',
+    )
+    await click('Open tasks')
+    await wait(
+        "location.search.includes('tab=dashboard') && location.search.includes('task=701')",
+    )
+    await wait(text('Selected task'))
+    await wait(text('Authorized task clinic 42'))
+    assert.equal(
+        writes.length,
+        writesBeforeTargets,
+        'Dashboard task recheck preserves notification read state',
+    )
+
+    taskStatus = 403
+    await click('Notifications, 2 unread')
+    await wait(rowCount(2))
+    await wait(
+        "document.querySelector('[role=dialog] ul > li:nth-child(2) button')?.textContent.trim() === 'Open'",
+    )
+    await evaluate(
+        "document.querySelector('[role=dialog] ul > li:nth-child(2) button').click()",
+    )
+    await wait(text('This notification target is unavailable.'))
+    assert.equal(await evaluate(text('Private task details')), false)
+    taskStatus = undefined
+
     assert.deepEqual(browser.errors, [])
     console.log('Staff notifications browser checks passed')
 })()

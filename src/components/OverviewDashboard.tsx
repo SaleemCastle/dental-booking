@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react'
+import { useRouter } from 'next/router'
 import { BsCheckCircleFill } from 'react-icons/bs'
 import { MdOutlineCalendarMonth, MdOutlinePayments } from 'react-icons/md'
 import { AiOutlineClockCircle } from 'react-icons/ai'
@@ -54,6 +55,7 @@ const OverviewDashboard = ({
 }: {
     onOpenPatient?: (id: number) => void
 }) => {
+    const router = useRouter()
     const {
         summary,
         error,
@@ -391,6 +393,12 @@ const OverviewDashboard = ({
             )}
             <AssignedTasks
                 worklist={tasks}
+                focusTaskId={
+                    typeof router.query.task === 'string' &&
+                    /^[1-9]\d*$/.test(router.query.task)
+                        ? Number(router.query.task)
+                        : undefined
+                }
                 onOpenPatient={onOpenPatient}
                 onOpenAppointment={setSelectedId}
             />

@@ -141,6 +141,8 @@ const WorkspaceHeader = ({
                         clinicId={currentTenant.id}
                         canMarkRead={notifications.markRead}
                         canOpenAppointment={notifications.openAppointment}
+                        canOpenMessage={notifications.openMessage}
+                        canOpenTask={notifications.openTask}
                     />
                 )}
                 <div className="relative">

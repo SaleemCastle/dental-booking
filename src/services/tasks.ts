@@ -1,4 +1,4 @@
-import { apiClient, PaginationMeta } from '../lib/api'
+import { apiClient, apiRequestWithSignal, PaginationMeta } from '../lib/api'
 
 export type TaskStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled'
 export type TaskPriority = 'low' | 'normal' | 'high' | 'urgent'
@@ -18,6 +18,23 @@ export interface Task {
     completed_at: string | null
     created_at: string | null
     updated_at: string | null
+}
+
+export const getTask = async (
+    id: number,
+    scope: { clinicId: number; signal: AbortSignal },
+): Promise<Task> => {
+    const { data } = await apiRequestWithSignal<{ task: Task }>(
+        {
+            method: 'get',
+            url: `/api/tasks/${id}`,
+            headers: { 'X-Tenant-Id': scope.clinicId },
+        },
+        scope.signal,
+    )
+    if (data?.task?.id !== id)
+        throw new Error('Task identity does not match the notification.')
+    return data.task
 }
 export interface TaskListFilters {
     assigned_to_me?: boolean

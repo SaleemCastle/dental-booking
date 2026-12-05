@@ -1,4 +1,4 @@
-import { apiClient, PaginationMeta } from '../lib/api'
+import { apiClient, apiRequestWithSignal, PaginationMeta } from '../lib/api'
 import { getUserAvatarUrl } from '../lib/user-avatar'
 
 export interface ConversationParticipant {
@@ -272,10 +272,29 @@ export const getConversations = async (search: string, page: number) => {
     )
     return { threads: response.data.threads, meta: pagination(response.meta) }
 }
-export const getConversation = async (id: number) => {
-    const { thread } = await apiClient.getData<{ thread: ConversationThread }>(
-        `/api/conversation-threads/${id}`,
-    )
+export const getConversation = async (
+    id: number,
+    scope?: { clinicId: number; signal?: AbortSignal },
+) => {
+    const { thread } = scope?.signal
+        ? (
+              await apiRequestWithSignal<{ thread: ConversationThread }>(
+                  {
+                      method: 'get',
+                      url: `/api/conversation-threads/${id}`,
+                      headers: { 'X-Tenant-Id': scope.clinicId },
+                  },
+                  scope.signal,
+              )
+          ).data
+        : scope
+        ? await apiClient.getData<{ thread: ConversationThread }>(
+              `/api/conversation-threads/${id}`,
+              { headers: { 'X-Tenant-Id': scope.clinicId } },
+          )
+        : await apiClient.getData<{ thread: ConversationThread }>(
+              `/api/conversation-threads/${id}`,
+          )
     if (thread?.id !== id)
         throw new Error(
             'Conversation identity does not match. Reload the inbox.',

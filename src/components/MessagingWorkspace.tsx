@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { useRouter } from 'next/router'
 import useSWR from 'swr'
 import { useAuthSession } from '../context/AuthSessionContext'
 import { getMessagingPermissions } from '../lib/permissions'
@@ -23,6 +24,7 @@ import {
 } from './AppointmentDialog'
 
 export default function MessagingWorkspace() {
+    const router = useRouter()
     const { user, status } = useAuthSession()
     const access = getMessagingPermissions(user)
     const enabled =
@@ -37,6 +39,15 @@ export default function MessagingWorkspace() {
     const [selected, setSelected] = useState<number | null>(null)
     const [creating, setCreating] = useState(false)
     const heading = useRef<HTMLHeadingElement>(null)
+    useEffect(() => {
+        if (!router.isReady) return
+        const requested =
+            typeof router.query.thread === 'string'
+                ? Number(router.query.thread)
+                : NaN
+        if (Number.isSafeInteger(requested) && requested > 0)
+            setSelected(requested)
+    }, [router.isReady, router.query.thread])
     useEffect(() => {
         const timer = setTimeout(() => {
             setQuery(search.trim())

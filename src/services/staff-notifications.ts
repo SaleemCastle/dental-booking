@@ -10,6 +10,33 @@ export interface StaffNotification {
     read_at: string | null
 }
 
+export type StaffNotificationTarget =
+    | { kind: 'appointment'; id: number }
+    | { kind: 'conversation_thread'; id: number }
+    | { kind: 'task'; id: number }
+
+export const getStaffNotificationTarget = (
+    notification: StaffNotification,
+): StaffNotificationTarget | null => {
+    const { kind, id } = notification.target ?? {}
+    if (!Number.isSafeInteger(id) || id <= 0) return null
+    if (notification.type === 'appointment.activity' && kind === 'appointment')
+        return { kind, id }
+    if (
+        notification.type === 'message.received' &&
+        kind === 'conversation_thread'
+    )
+        return { kind, id }
+    if (
+        ['task.assigned', 'task.reassigned', 'task.due_date_changed'].includes(
+            notification.type,
+        ) &&
+        kind === 'task'
+    )
+        return { kind, id }
+    return null
+}
+
 interface NotificationPagination {
     currentPage: number
     lastPage: number
@@ -90,10 +117,7 @@ export const markAllStaffNotificationsRead = (
         signal,
     )
 
-export const getNotificationAppointmentId = (notification: StaffNotification) =>
-    notification.type === 'appointment.activity' &&
-    notification.target?.kind === 'appointment' &&
-    Number.isSafeInteger(notification.target.id) &&
-    notification.target.id > 0
-        ? notification.target.id
-        : null
+export const getNotificationAppointmentId = (notification: StaffNotification) => {
+    const target = getStaffNotificationTarget(notification)
+    return target?.kind === 'appointment' ? target.id : null
+}

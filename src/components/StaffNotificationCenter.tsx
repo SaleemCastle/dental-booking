@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { useRouter } from 'next/router'
 import { FiBell } from 'react-icons/fi'
 import { normalizeAxiosError } from '../lib/api'
 import { Appointment, getAppointment } from '../services/appointments'
+import { ConversationThread, getConversation } from '../services/messaging'
+import { getTask, Task } from '../services/tasks'
 import {
-    getNotificationAppointmentId,
+    getStaffNotificationTarget,
     getStaffNotificationCount,
     getStaffNotifications,
     markAllStaffNotificationsRead,
@@ -21,11 +24,16 @@ const StaffNotificationCenter = ({
     clinicId,
     canMarkRead,
     canOpenAppointment,
+    canOpenMessage,
+    canOpenTask,
 }: {
     clinicId: number
     canMarkRead: boolean
     canOpenAppointment: boolean
+    canOpenMessage: boolean
+    canOpenTask: boolean
 }) => {
+    const router = useRouter()
     const [open, setOpen] = useState(false)
     const [filter, setFilter] = useState<NotificationFilter>('all')
     const [page, setPage] = useState(1)
@@ -40,6 +48,8 @@ const StaffNotificationCenter = ({
     const [actionMessage, setActionMessage] = useState('')
     const [target, setTarget] = useState<StaffNotification>()
     const [appointment, setAppointment] = useState<Appointment>()
+    const [conversation, setConversation] = useState<ConversationThread>()
+    const [task, setTask] = useState<Task>()
     const [destinationError, setDestinationError] = useState<
         'unavailable' | 'retry'
     >()
@@ -101,19 +111,41 @@ const StaffNotificationCenter = ({
 
     useEffect(() => {
         if (!target || !open || denied) return
-        const id = getNotificationAppointmentId(target)
-        if (!id || !canOpenAppointment) {
+        const destination = getStaffNotificationTarget(target)
+        const id = destination?.id
+        const canOpen =
+            destination?.kind === 'appointment'
+                ? canOpenAppointment
+                : destination?.kind === 'conversation_thread'
+                ? canOpenMessage
+                : destination?.kind === 'task'
+                ? canOpenTask
+                : false
+        if (!destination || !id || !canOpen) {
             setDestinationError('unavailable')
             return
         }
         const request = new AbortController()
-        getAppointment(id, { clinicId, signal: request.signal }).then(
+        const load =
+            destination.kind === 'appointment'
+                ? getAppointment(id, { clinicId, signal: request.signal })
+                : destination.kind === 'conversation_thread'
+                ? getConversation(id, { clinicId, signal: request.signal })
+                : getTask(id, { clinicId, signal: request.signal })
+        load.then(
             result => {
-                if (!request.signal.aborted && result.id === id) {
-                    setAppointment(result)
-                } else if (!request.signal.aborted) {
-                    setDestinationError('unavailable')
-                }
+                if (request.signal.aborted) return
+                if (destination.kind === 'appointment' && result.id === id)
+                    setAppointment(result as Appointment)
+                else if (
+                    destination.kind === 'conversation_thread' &&
+                    result.id === id &&
+                    (result as ConversationThread).patient_id == null
+                )
+                    setConversation(result as ConversationThread)
+                else if (destination.kind === 'task' && result.id === id)
+                    setTask(result as Task)
+                else setDestinationError('unavailable')
             },
             cause => {
                 if (request.signal.aborted) return
@@ -126,7 +158,37 @@ const StaffNotificationCenter = ({
             },
         )
         return () => request.abort()
-    }, [canOpenAppointment, clinicId, denied, destinationRetry, open, target])
+    }, [
+        canOpenAppointment,
+        canOpenMessage,
+        canOpenTask,
+        clinicId,
+        denied,
+        destinationRetry,
+        open,
+        target,
+    ])
+
+    const navigateToTarget = async () => {
+        const destination = target && getStaffNotificationTarget(target)
+        if (!destination) return
+        const query =
+            destination.kind === 'conversation_thread'
+                ? { tab: 'messages', thread: String(destination.id) }
+                : destination.kind === 'task'
+                ? { tab: 'dashboard', task: String(destination.id) }
+                : { tab: 'calendar' }
+        await router.push({ pathname: '/', query }, undefined, {
+            shallow: true,
+        })
+        setTarget(undefined)
+        setAppointment(undefined)
+        setConversation(undefined)
+        setTask(undefined)
+        setDestinationError(undefined)
+        setFeed(undefined)
+        setOpen(false)
+    }
 
     useEffect(() => {
         if (target) {
@@ -224,6 +286,8 @@ const StaffNotificationCenter = ({
                         destinationOpener.current = undefined
                         setTarget(undefined)
                         setAppointment(undefined)
+                        setConversation(undefined)
+                        setTask(undefined)
                         setDestinationError(undefined)
                         setFeed(undefined)
                         setOpen(false)
@@ -251,17 +315,25 @@ const StaffNotificationCenter = ({
                                             ref={destinationHeading}
                                             tabIndex={-1}
                                             className="font-bold">
-                                            Appointment details
+                                            {getStaffNotificationTarget(target)
+                                                ?.kind === 'appointment'
+                                                ? 'Appointment details'
+                                                : getStaffNotificationTarget(
+                                                      target,
+                                                  )?.kind ===
+                                                  'conversation_thread'
+                                                ? 'Internal conversation'
+                                                : 'Task details'}
                                         </h2>
                                         {destinationError === 'unavailable' ? (
                                             <p role="alert">
-                                                This appointment is unavailable.
+                                                This notification target is
+                                                unavailable.
                                             </p>
                                         ) : destinationError === 'retry' ? (
                                             <div>
                                                 <p role="alert">
-                                                    Could not load the
-                                                    appointment.
+                                                    Could not load this target.
                                                 </p>
                                                 <button
                                                     type="button"
@@ -275,13 +347,61 @@ const StaffNotificationCenter = ({
                                                             value => value + 1,
                                                         )
                                                     }}>
-                                                    Retry appointment
+                                                    Retry target
                                                 </button>
                                             </div>
                                         ) : appointment ? (
-                                            <AppointmentSummary
-                                                appointment={appointment}
-                                            />
+                                            <>
+                                                <AppointmentSummary
+                                                    appointment={appointment}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    className={
+                                                        appointmentButtonClass
+                                                    }
+                                                    onClick={() =>
+                                                        void navigateToTarget()
+                                                    }>
+                                                    Open calendar
+                                                </button>
+                                            </>
+                                        ) : conversation ? (
+                                            <>
+                                                <p className="text-clinic-muted">
+                                                    Internal conversation #
+                                                    {conversation.id}
+                                                </p>
+                                                <button
+                                                    type="button"
+                                                    className={
+                                                        appointmentButtonClass
+                                                    }
+                                                    onClick={() =>
+                                                        void navigateToTarget()
+                                                    }>
+                                                    Open conversation
+                                                </button>
+                                            </>
+                                        ) : task ? (
+                                            <>
+                                                <p className="font-semibold">
+                                                    {task.description}
+                                                </p>
+                                                <p className="text-clinic-muted">
+                                                    Due {task.due_date}
+                                                </p>
+                                                <button
+                                                    type="button"
+                                                    className={
+                                                        appointmentButtonClass
+                                                    }
+                                                    onClick={() =>
+                                                        void navigateToTarget()
+                                                    }>
+                                                    Open tasks
+                                                </button>
+                                            </>
                                         ) : (
                                             <p role="status">
                                                 Loading appointment…
@@ -390,10 +510,22 @@ const StaffNotificationCenter = ({
                                                     className="flex flex-wrap justify-between gap-3 p-3">
                                                     <div>
                                                         <p className="font-bold">
-                                                            {getNotificationAppointmentId(
-                                                                item,
-                                                            )
+                                                            {item.type ===
+                                                            'appointment.activity'
                                                                 ? 'Appointment activity'
+                                                                : item.type ===
+                                                                  'message.received'
+                                                                ? 'New internal message'
+                                                                : item.type.startsWith(
+                                                                      'task.',
+                                                                  )
+                                                                ? item.type ===
+                                                                  'task.assigned'
+                                                                    ? 'Task assigned'
+                                                                    : item.type ===
+                                                                      'task.reassigned'
+                                                                    ? 'Task reassigned'
+                                                                    : 'Task due date changed'
                                                                 : 'Notification'}
                                                         </p>
                                                         <p className="text-clinic-muted">
@@ -422,6 +554,18 @@ const StaffNotificationCenter = ({
                                                             onClick={event => {
                                                                 destinationOpener.current =
                                                                     event.currentTarget
+                                                                setAppointment(
+                                                                    undefined,
+                                                                )
+                                                                setConversation(
+                                                                    undefined,
+                                                                )
+                                                                setTask(
+                                                                    undefined,
+                                                                )
+                                                                setDestinationError(
+                                                                    undefined,
+                                                                )
                                                                 setTarget(item)
                                                             }}>
                                                             Open
