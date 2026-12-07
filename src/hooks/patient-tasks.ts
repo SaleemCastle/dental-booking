@@ -12,6 +12,7 @@ import {
     completeTask,
     createTask,
     getTasks,
+    updateTask,
 } from '../services/tasks'
 import { dashboardSummaryKey } from '../services/dashboard'
 
@@ -170,6 +171,44 @@ export const usePatientTasks = (patientId: number) => {
             setPendingId(null)
         }
     }
+    const update = async (task: Task, payload: TaskPayload) => {
+        if (lock.current || !canUpdate || task.patient_id !== patientId)
+            throw new Error('You cannot update this follow-up right now.')
+        lock.current = true
+        setPendingId(task.id)
+        setActionError(null)
+        setNotice('')
+        try {
+            const saved = await updateTask(task.id, {
+                ...payload,
+                patient_id: patientId,
+            })
+            const refreshed = await sync(saved)
+            setNotice(
+                refreshed
+                    ? 'Follow-up updated.'
+                    : 'Follow-up updated. Refresh failed; retry to check for other changes.',
+            )
+        } catch (error) {
+            const failure = normalizeAxiosError(error)
+            setActionError({
+                id: task.id,
+                message: [
+                    failure.message,
+                    ...Object.values(failure.errors).flat(),
+                ]
+                    .filter(Boolean)
+                    .join(' '),
+            })
+            if (failure.statusCode === 403) setUpdateDenied(true)
+            if ([404, 409, 422].includes(failure.statusCode))
+                await feed.mutate().catch(() => undefined)
+            throw error
+        } finally {
+            lock.current = false
+            setPendingId(null)
+        }
+    }
     return {
         canView,
         canCreate,
@@ -189,5 +228,6 @@ export const usePatientTasks = (patientId: number) => {
             canView ? feed.setSize(feed.size + 1) : Promise.resolve(),
         create,
         complete,
+        update,
     }
 }

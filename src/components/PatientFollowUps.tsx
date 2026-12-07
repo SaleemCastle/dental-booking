@@ -9,6 +9,7 @@ import {
     taskStatusLabels,
 } from '../lib/tasks'
 import FollowUpForm from './FollowUpForm'
+import { Task } from '../services/tasks'
 import {
     appointmentButtonClass as buttonClass,
     appointmentPrimaryClass as primaryClass,
@@ -17,6 +18,7 @@ import {
 const PatientFollowUps = ({ patient }: { patient: Patient }) => {
     const feed = usePatientTasks(patient.id)
     const [creating, setCreating] = useState(false)
+    const [editing, setEditing] = useState<Task | null>(null)
     const today = utcToday()
     return (
         <section
@@ -47,7 +49,11 @@ const PatientFollowUps = ({ patient }: { patient: Patient }) => {
                     <button
                         type="button"
                         className={primaryClass}
-                        disabled={feed.pendingId !== null}
+                        disabled={
+                            feed.pendingId !== null ||
+                            editing !== null ||
+                            creating
+                        }
                         onClick={() => setCreating(true)}>
                         Create follow-up
                     </button>
@@ -170,6 +176,14 @@ const PatientFollowUps = ({ patient }: { patient: Patient }) => {
                                                     : ''}
                                             </p>
                                             <p className="mt-2 text-xs text-clinic-muted">
+                                                Patient reminder:{' '}
+                                                {task.patient_reminder_at
+                                                    ? new Date(
+                                                          task.patient_reminder_at,
+                                                      ).toLocaleString()
+                                                    : 'Not scheduled'}
+                                            </p>
+                                            <p className="mt-2 text-xs text-clinic-muted">
                                                 {task.status === 'completed'
                                                     ? `Completed ${formatNoteDate(
                                                           task.completed_at,
@@ -180,24 +194,47 @@ const PatientFollowUps = ({ patient }: { patient: Patient }) => {
                                             </p>
                                             {feed.canUpdate &&
                                                 isOpenTask(task) && (
-                                                    <button
-                                                        type="button"
-                                                        aria-label={`Complete follow-up ${task.id}`}
-                                                        className={`${buttonClass} mt-3`}
-                                                        disabled={
-                                                            feed.pendingId !==
-                                                                null || creating
-                                                        }
-                                                        onClick={() =>
-                                                            void feed.complete(
-                                                                task,
-                                                            )
-                                                        }>
-                                                        {feed.pendingId ===
-                                                        task.id
-                                                            ? 'Completing...'
-                                                            : 'Mark complete'}
-                                                    </button>
+                                                    <div className="mt-3 flex flex-wrap gap-2">
+                                                        <button
+                                                            type="button"
+                                                            aria-label={`Edit follow-up ${task.id}`}
+                                                            className={
+                                                                buttonClass
+                                                            }
+                                                            disabled={
+                                                                feed.pendingId !==
+                                                                    null ||
+                                                                creating ||
+                                                                editing !== null
+                                                            }
+                                                            onClick={() =>
+                                                                setEditing(task)
+                                                            }>
+                                                            Edit follow-up
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            aria-label={`Complete follow-up ${task.id}`}
+                                                            className={
+                                                                buttonClass
+                                                            }
+                                                            disabled={
+                                                                feed.pendingId !==
+                                                                    null ||
+                                                                creating ||
+                                                                editing !== null
+                                                            }
+                                                            onClick={() =>
+                                                                void feed.complete(
+                                                                    task,
+                                                                )
+                                                            }>
+                                                            {feed.pendingId ===
+                                                            task.id
+                                                                ? 'Completing...'
+                                                                : 'Mark complete'}
+                                                        </button>
+                                                    </div>
                                                 )}
                                         </article>
                                     </li>
@@ -222,14 +259,21 @@ const PatientFollowUps = ({ patient }: { patient: Patient }) => {
                     )}
                 </>
             )}
-            {creating && (
+            {(creating || editing) && (
                 <FollowUpForm
                     patient={patient}
                     canCreate={feed.canCreate}
-                    onClose={() => setCreating(false)}
-                    onSave={async payload => {
-                        await feed.create(payload)
+                    canUpdate={feed.canUpdate}
+                    task={editing ?? undefined}
+                    onClose={() => {
                         setCreating(false)
+                        setEditing(null)
+                    }}
+                    onSave={async payload => {
+                        if (editing) await feed.update(editing, payload)
+                        else await feed.create(payload)
+                        setCreating(false)
+                        setEditing(null)
                     }}
                 />
             )}

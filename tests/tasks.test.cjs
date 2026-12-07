@@ -203,6 +203,11 @@ async function main() {
         meta: { lastPage: 1, total: 1 },
     }
     const Panel = compile('components/AssignedTasks.tsx', {
+        '../context/AuthSessionContext': {
+            useAuthSession: () => ({ currentTenant: { id: 1 } }),
+        },
+        '../lib/api': { normalizeAxiosError: error => error },
+        '../services/tasks': { getTask: async () => fixture },
         '../lib/tasks': workflow,
         '../lib/clinical-notes': dates,
         './AppointmentDialog': {},

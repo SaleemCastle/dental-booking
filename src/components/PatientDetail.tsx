@@ -6,6 +6,7 @@ import PatientClinicalWorkspace from './PatientClinicalWorkspace'
 import PatientFollowUps from './PatientFollowUps'
 import BillingWorkspace from './BillingWorkspace'
 import PatientCommunicationContacts from './PatientCommunicationContacts'
+import PatientEngagementHistory from './PatientEngagementHistory'
 import { useAuthSession } from '../context/AuthSessionContext'
 import { getBillingPermissions } from '../lib/permissions'
 import { getInsurancePermissions } from '../lib/permissions'
@@ -152,12 +153,14 @@ const PatientDetail = ({
     onArchive,
     onCreateAppointment,
 }: PatientDetailProps) => {
-    const { user } = useAuthSession()
+    const { user, currentTenant } = useAuthSession()
     const billingAccess = getBillingPermissions(user)
     const insuranceAccess = getInsurancePermissions(user)
     const visibleTabs = [
         ...detailTabs,
-        ...(Object.values(billingAccess).some(Boolean) ? ['Billing' as DetailTab] : []),
+        ...(Object.values(billingAccess).some(Boolean)
+            ? ['Billing' as DetailTab]
+            : []),
         ...(insuranceAccess.patientView ? ['Insurance' as DetailTab] : []),
     ]
     const [activeTab, setActiveTab] = useState<DetailTab>('Patient Information')
@@ -668,9 +671,24 @@ const PatientDetail = ({
                         </div>
                     )}
 
-                    {activeTab === 'Communications' && !isLoading && !errorMessage && (
-                        <PatientCommunicationContacts key={patient.id} patientId={patient.id} canEdit={permissions.canEditDemographics && !archived} />
-                    )}
+                    {activeTab === 'Communications' &&
+                        !isLoading &&
+                        !errorMessage && (
+                            <div className="space-y-6">
+                                <PatientCommunicationContacts
+                                    key={`contacts-${currentTenant?.id}-${patient.id}`}
+                                    patientId={patient.id}
+                                    canEdit={
+                                        permissions.canEditDemographics &&
+                                        !archived
+                                    }
+                                />
+                                <PatientEngagementHistory
+                                    key={`patient-history-${currentTenant?.id}-${patient.id}`}
+                                    patientId={patient.id}
+                                />
+                            </div>
+                        )}
                     {activeTab === 'Appointment History' && (
                         <section className="rounded-lg border border-clinic-line bg-white p-5 shadow-sm sm:p-6">
                             <h2 className="text-base font-extrabold text-clinic-ink">
@@ -702,11 +720,20 @@ const PatientDetail = ({
                     )}
 
                     {activeTab === 'Billing' && !isLoading && !errorMessage && (
-                        <BillingWorkspace key={`billing-${patient.id}`} patient={patient} />
+                        <BillingWorkspace
+                            key={`billing-${patient.id}`}
+                            patient={patient}
+                        />
                     )}
-                    {activeTab === 'Insurance' && !isLoading && !errorMessage && insuranceAccess.patientView && (
-                        <PatientInsuranceWorkspace key={`insurance-${patient.id}`} patient={patient} />
-                    )}
+                    {activeTab === 'Insurance' &&
+                        !isLoading &&
+                        !errorMessage &&
+                        insuranceAccess.patientView && (
+                            <PatientInsuranceWorkspace
+                                key={`insurance-${patient.id}`}
+                                patient={patient}
+                            />
+                        )}
                     {activeTab === 'Medical Record' && (
                         <div className="space-y-5">
                             {!isLoading && !errorMessage && (

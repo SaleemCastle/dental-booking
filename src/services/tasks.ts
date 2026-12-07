@@ -8,6 +8,7 @@ export interface Task {
     appointment_id: number | null
     assignee_id: number
     due_date: string
+    patient_reminder_at?: string | null
     priority: TaskPriority
     status: TaskStatus
     description: string
@@ -56,6 +57,7 @@ export interface TaskPayload {
     due_date: string
     priority: TaskPriority
     description: string
+    patient_reminder_at?: string | null
 }
 export interface TaskAssignee {
     id: number
@@ -70,6 +72,13 @@ export const getTaskAssignees = async (): Promise<TaskAssignee[]> => {
 }
 export const createTask = async (payload: TaskPayload): Promise<Task> =>
     (await apiClient.postData<{ task: Task }>('/api/tasks', payload)).task
+
+export const updateTask = async (
+    id: number,
+    payload: Partial<TaskPayload>,
+): Promise<Task> =>
+    (await apiClient.patchData<{ task: Task }>(`/api/tasks/${id}`, payload))
+        .task
 
 export const getTasks = async ({
     assigned_to_me,
