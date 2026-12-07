@@ -1,4 +1,5 @@
 import React, { FormEvent, useEffect, useState } from 'react'
+import { useRouter } from 'next/router'
 import { useAuthSession } from '../context/AuthSessionContext'
 import { getInventoryPermissions } from '../lib/permissions'
 import {
@@ -205,6 +206,7 @@ function StockTable({
     access,
     lookups,
     actions,
+    notificationRecordId,
 }: {
     tenantId: number
     view: StockView
@@ -212,6 +214,7 @@ function StockTable({
     access: StockAccess
     lookups: InventoryView[]
     actions: StockAction[]
+    notificationRecordId?: number
 }) {
     const isLowStock = view.id === 'reports/low-stock'
     const isExpiry = view.id === 'reports/expiry'
@@ -224,14 +227,30 @@ function StockTable({
         view.id.startsWith('procurement/') &&
         view.id !== 'procurement/suppliers'
     const canFilterStatus = view.id === 'equipment'
+    const initialFilters =
+        notificationRecordId && view.id === 'reports/low-stock'
+            ? { item_id: String(notificationRecordId) }
+            : notificationRecordId && view.id === 'reports/expiry'
+            ? { lot_id: String(notificationRecordId) }
+            : notificationRecordId && view.id === 'procurement/suppliers'
+            ? { id: String(notificationRecordId) }
+            : {}
     const [query, setQuery] = useState<{
         page: number
         filters: Record<string, string>
-    } | null>(isReport ? null : { page: 1, filters: {} })
+    } | null>(
+        isReport && !Object.keys(initialFilters).length
+            ? null
+            : { page: 1, filters: initialFilters },
+    )
     const [result, setResult] = useState<StockPage | null>(null)
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(canRead && !isReport)
-    const [selected, setSelected] = useState<InventoryRecord | null>(null)
+    const [selected, setSelected] = useState<InventoryRecord | null>(
+        notificationRecordId && usesDetails(view.id)
+            ? { id: notificationRecordId }
+            : null,
+    )
 
     useEffect(() => {
         if (!query || !canRead) return
@@ -807,9 +826,23 @@ const canReadView = (view: InventoryView, access: StockAccess) => {
 }
 
 export default function StockWorkspace() {
+    const router = useRouter()
     const { user, currentTenant } = useAuthSession()
     const access = getInventoryPermissions(user)
     const [selected, setSelected] = useState<InventoryView>('balances')
+    const notificationView =
+        typeof router.query.notificationView === 'string' &&
+        [...views, ...reports].some(
+            view => view.id === router.query.notificationView,
+        )
+            ? (router.query.notificationView as InventoryView)
+            : undefined
+    const notificationRecordId =
+        typeof router.query.notificationRecordId === 'string' &&
+        /^[1-9]\d*$/.test(router.query.notificationRecordId) &&
+        Number.isSafeInteger(Number(router.query.notificationRecordId))
+            ? Number(router.query.notificationRecordId)
+            : undefined
     const available = [...views, ...reports]
         .map(view => ({
             view,
@@ -822,6 +855,21 @@ export default function StockWorkspace() {
     const lookups = views
         .map(view => view.id)
         .filter(id => canReadView(id, access))
+
+    useEffect(() => {
+        if (
+            router.isReady &&
+            notificationView &&
+            canReadView(notificationView, access)
+        )
+            setSelected(notificationView)
+    }, [
+        access,
+        notificationView,
+        router.isReady,
+        currentTenant?.id,
+        user?.permissions,
+    ])
 
     if (!currentTenant || !active) return null
 
@@ -845,13 +893,22 @@ export default function StockWorkspace() {
                 ))}
             </nav>
             <StockTable
-                key={`${currentTenant.id}:${active.view.id}`}
+                key={`${currentTenant.id}:${active.view.id}:${
+                    notificationView === active.view.id
+                        ? notificationRecordId ?? ''
+                        : ''
+                }`}
                 tenantId={currentTenant.id}
                 view={active.view}
                 canRead={active.canRead}
                 access={access}
                 lookups={lookups}
                 actions={active.actions}
+                notificationRecordId={
+                    notificationView === active.view.id
+                        ? notificationRecordId
+                        : undefined
+                }
             />
         </div>
     )

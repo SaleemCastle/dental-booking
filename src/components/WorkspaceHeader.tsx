@@ -143,6 +143,19 @@ const WorkspaceHeader = ({
                         canOpenAppointment={notifications.openAppointment}
                         canOpenMessage={notifications.openMessage}
                         canOpenTask={notifications.openTask}
+                        canOpenInventory={notifications.openInventory}
+                        canOpenSupplier={notifications.openSupplier}
+                        canOpenPurchaseOrder={notifications.openPurchaseOrder}
+                        canOpenSupplierReceipt={
+                            notifications.openSupplierReceipt
+                        }
+                        canOpenSupplierInvoice={
+                            notifications.openSupplierInvoice
+                        }
+                        canOpenPriorAuthorization={
+                            notifications.openPriorAuthorization
+                        }
+                        canOpenInsuranceClaim={notifications.openInsuranceClaim}
                     />
                 )}
                 <div className="relative">

@@ -29,14 +29,54 @@ const compile = (file, imports) => {
 const run = async () => {
     let response
     const calls = []
+    const operationalReads = []
     const api = {
         apiRequestWithSignal: async (config, signal) => {
             calls.push({ config, signal })
             return response
         },
     }
+    const inventory = {
+        getInventoryPage: async (tenantId, view, page, filters, signal) => {
+            operationalReads.push({ tenantId, view, page, filters, signal })
+            return {
+                records: [
+                    view === 'reports/low-stock'
+                        ? { item_id: Number(filters.item_id) }
+                        : view === 'reports/expiry'
+                        ? { lot_id: Number(filters.lot_id) }
+                        : { id: Number(filters.id) },
+                ],
+            }
+        },
+        getInventoryDetail: async (tenantId, href, signal) => {
+            operationalReads.push({ tenantId, href, signal })
+            return { id: Number(href.match(/\/([1-9]\d*)$/)?.[1]) }
+        },
+    }
+    const insurance = {
+        authorizations: {
+            show: async (options, patientId, id) => {
+                operationalReads.push({
+                    options,
+                    patientId,
+                    id,
+                    kind: 'authorization',
+                })
+                return { id }
+            },
+        },
+        claims: {
+            show: async (options, patientId, id) => {
+                operationalReads.push({ options, patientId, id, kind: 'claim' })
+                return { id }
+            },
+        },
+    }
     const service = compile('services/staff-notifications.ts', {
         '../lib/api': api,
+        './inventory': inventory,
+        './insurance': { insuranceApi: insurance },
     })
     const { signal } = new AbortController()
     const record = {
@@ -107,6 +147,150 @@ const run = async () => {
         }),
         null,
     )
+    const operational = [
+        [
+            'inventory.low_stock',
+            'inventory_item',
+            31,
+            '/api/inventory/reports/low-stock?item_id=31',
+        ],
+        [
+            'inventory.lot_expiring',
+            'inventory_lot',
+            32,
+            '/api/inventory/reports/expiry?lot_id=32',
+        ],
+        [
+            'procurement.supplier_created',
+            'supplier',
+            33,
+            '/api/procurement/suppliers?id=33',
+        ],
+        [
+            'procurement.supplier_status_changed',
+            'supplier',
+            33,
+            '/api/procurement/suppliers?id=33',
+        ],
+        [
+            'procurement.purchase_order_created',
+            'purchase_order',
+            34,
+            '/api/procurement/purchase-orders/34',
+        ],
+        [
+            'procurement.purchase_order_replaced',
+            'purchase_order',
+            34,
+            '/api/procurement/purchase-orders/34',
+        ],
+        [
+            'procurement.supplier_receipt_recorded',
+            'supplier_receipt',
+            35,
+            '/api/procurement/supplier-receipts/35',
+        ],
+        [
+            'procurement.supplier_invoice_recorded',
+            'supplier_invoice',
+            36,
+            '/api/procurement/supplier-invoices/36',
+        ],
+        [
+            'insurance.prior_authorization_status_changed',
+            'prior_authorization',
+            37,
+            '/api/patients/17/insurance-prior-authorizations/37',
+        ],
+        [
+            'insurance.claim_status_changed',
+            'insurance_claim',
+            38,
+            '/api/patients/17/insurance-claims/38',
+        ],
+    ]
+    const operationalTargets = operational.map(([type, kind, id, href]) =>
+        service.getStaffNotificationTarget({
+            ...record,
+            type,
+            target: { kind, id, href },
+        }),
+    )
+    assert.deepEqual(
+        operationalTargets.map(target => target && [target.kind, target.id]),
+        operational.map(([, kind, id]) => [kind, id]),
+    )
+    assert.equal(operationalTargets[8].patientId, 17)
+    assert.equal(operationalTargets[9].patientId, 17)
+    assert.equal(
+        service.getStaffNotificationTarget({
+            ...record,
+            type: 'procurement.supplier_invoice_recorded',
+            target: {
+                kind: 'supplier_invoice',
+                id: 36,
+                href:
+                    'https://example.test/api/procurement/supplier-invoices/36',
+            },
+        }),
+        null,
+    )
+    assert.equal(
+        service.getStaffNotificationTarget({
+            ...record,
+            type: 'insurance.claim_status_changed',
+            target: {
+                kind: 'insurance_claim',
+                id: 38,
+                href: '/api/patients/17/insurance-claims/39',
+            },
+        }),
+        null,
+    )
+    assert.deepEqual(
+        service.getOperationalWorkspaceRoute(operationalTargets[0]),
+        {
+            pathname: '/',
+            query: {
+                tab: 'stock',
+                notificationView: 'reports/low-stock',
+                notificationRecordId: '31',
+            },
+        },
+    )
+    assert.deepEqual(
+        service.getOperationalWorkspaceRoute(operationalTargets[9]),
+        {
+            pathname: '/',
+            query: {
+                tab: 'patient_list',
+                notificationPatientId: '17',
+                notificationPatientTab: 'Insurance',
+                notificationPatientSource: 'insurance_claim',
+                notificationPatientRecordId: '38',
+            },
+        },
+    )
+    for (const target of operationalTargets)
+        assert.equal(
+            await service.recheckOperationalNotificationTarget(
+                8,
+                target,
+                signal,
+            ),
+            true,
+        )
+    assert.deepEqual(
+        operationalReads
+            .slice(0, 3)
+            .map(read => [read.tenantId, read.view, read.filters]),
+        [
+            [8, 'reports/low-stock', { item_id: '31' }],
+            [8, 'reports/expiry', { lot_id: '32' }],
+            [8, 'procurement/suppliers', { id: '33' }],
+        ],
+    )
+    assert.equal(operationalReads.at(-1).options.tenantId, 8)
     response = { data: { unread_count: 0 } }
     assert.equal(await service.getStaffNotificationCount(8, signal), 0)
     response = { data: { count: 2 } }

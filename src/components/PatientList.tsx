@@ -15,6 +15,11 @@ interface PatientListProps {
     isLoading: boolean
     errorMessage: string
     selectedPatient?: Patient | null
+    initialDetailTab?: 'Patient Information' | 'Insurance'
+    notificationInsuranceTarget?: {
+        kind: 'insurance_claim' | 'prior_authorization'
+        id: number
+    } | null
     isDetailLoading: boolean
     detailErrorMessage: string
     mutationState: {
@@ -131,6 +136,8 @@ const PatientList = ({
     isLoading,
     errorMessage,
     selectedPatient,
+    initialDetailTab = 'Patient Information',
+    notificationInsuranceTarget = null,
     isDetailLoading,
     detailErrorMessage,
     mutationState,
@@ -276,11 +283,7 @@ const PatientList = ({
                             editValues?.sex === gender
                                 ? 'border-clinic-blue'
                                 : 'border-clinic-line'
-                        } ${
-                            disabled
-                                ? 'cursor-not-allowed opacity-60'
-                                : ''
-                        }`}>
+                        } ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}>
                         <input
                             type="radio"
                             name="sex"
@@ -345,6 +348,8 @@ const PatientList = ({
                 onUpdate={onUpdatePatient}
                 onArchive={onArchivePatient}
                 onCreateAppointment={onCreateAppointment}
+                initialTab={initialDetailTab}
+                notificationInsuranceTarget={notificationInsuranceTarget}
             />
         )
     }
@@ -352,7 +357,9 @@ const PatientList = ({
     if (isDetailLoading || detailErrorMessage) {
         return (
             <section className="px-4 py-5 sm:px-8 sm:py-6">
-                <nav aria-label="Breadcrumb" className="mb-6 text-xs font-semibold">
+                <nav
+                    aria-label="Breadcrumb"
+                    className="mb-6 text-xs font-semibold">
                     <button
                         type="button"
                         onClick={onCloseDetail}

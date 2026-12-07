@@ -665,6 +665,13 @@ export const getStaffNotificationPermissions = (user: AuthUser | null) => {
         openAppointment: view && grants.has('appointments.view'),
         openMessage: view && internalMessageView,
         openTask: view && exactTaskView && grants.has('dashboard.view'),
+        openInventory: view && grants.has('inventory_reports.view'),
+        openSupplier: view && grants.has('suppliers.view'),
+        openPurchaseOrder: view && grants.has('purchase_orders.view'),
+        openSupplierReceipt: view && grants.has('supplier_receipts.view'),
+        openSupplierInvoice: view && grants.has('supplier_invoices.view'),
+        openPriorAuthorization: view && grants.has('patients.view') && grants.has('insurance_prior_authorizations.view'),
+        openInsuranceClaim: view && grants.has('patients.view') && grants.has('insurance_claims.view'),
     }
 }
 

@@ -21,6 +21,8 @@ const MainArea = ({
     patientListState,
     selectedPatient,
     patientDetailState,
+    patientDetailTab,
+    notificationInsuranceTarget,
     patientMutationState,
     patientPermissions,
     archivedPatientFilter,
@@ -40,6 +42,11 @@ const MainArea = ({
     patientListState?: { isLoading: boolean; errorMessage: string }
     selectedPatient?: Patient | null
     patientDetailState?: { isLoading: boolean; errorMessage: string }
+    patientDetailTab?: 'Patient Information' | 'Insurance'
+    notificationInsuranceTarget?: {
+        kind: 'insurance_claim' | 'prior_authorization'
+        id: number
+    } | null
     patientMutationState?: {
         isSaving: boolean
         isArchiving: boolean
@@ -74,7 +81,12 @@ const MainArea = ({
             case 'messages':
                 return <MessagingWorkspace />
             case 'settings':
-                return <div className="space-y-6 p-4 sm:p-6"><ClinicProfileSettings /><CommunicationSettings /></div>
+                return (
+                    <div className="space-y-6 p-4 sm:p-6">
+                        <ClinicProfileSettings />
+                        <CommunicationSettings />
+                    </div>
+                )
             case 'reports':
                 return <ReportingWorkspace />
             case 'dashboard':
@@ -102,6 +114,10 @@ const MainArea = ({
                         isLoading={patientListState?.isLoading ?? false}
                         errorMessage={patientListState?.errorMessage ?? ''}
                         selectedPatient={selectedPatient}
+                        initialDetailTab={patientDetailTab}
+                        notificationInsuranceTarget={
+                            notificationInsuranceTarget
+                        }
                         isDetailLoading={patientDetailState?.isLoading ?? false}
                         detailErrorMessage={
                             patientDetailState?.errorMessage ?? ''
@@ -137,16 +153,16 @@ const MainArea = ({
         <main className="min-w-0 flex-1 min-h-screen bg-clinic-canvas">
             {!showingPatientDetail &&
                 ![
-                'dashboard',
-                'treatments',
-                'calendar',
-                'audit_logs',
-                'user_management',
-                'payment_information',
-                'insurance',
-                'stock',
-                'reports',
-                'messages',
+                    'dashboard',
+                    'treatments',
+                    'calendar',
+                    'audit_logs',
+                    'user_management',
+                    'payment_information',
+                    'insurance',
+                    'stock',
+                    'reports',
+                    'messages',
                 ].includes(currentTab) && (
                     <CurrentTabDetail
                         currentTab={currentTab}

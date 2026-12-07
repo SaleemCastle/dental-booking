@@ -9,9 +9,12 @@ import {
     getStaffNotificationTarget,
     getStaffNotificationCount,
     getStaffNotifications,
+    getOperationalWorkspaceRoute,
     markAllStaffNotificationsRead,
     markStaffNotificationRead,
     NotificationFilter,
+    operationalNotificationLabels,
+    recheckOperationalNotificationTarget,
     StaffNotification,
 } from '../services/staff-notifications'
 import AppointmentDialog, { appointmentButtonClass } from './AppointmentDialog'
@@ -26,12 +29,26 @@ const StaffNotificationCenter = ({
     canOpenAppointment,
     canOpenMessage,
     canOpenTask,
+    canOpenInventory,
+    canOpenSupplier,
+    canOpenPurchaseOrder,
+    canOpenSupplierReceipt,
+    canOpenSupplierInvoice,
+    canOpenPriorAuthorization,
+    canOpenInsuranceClaim,
 }: {
     clinicId: number
     canMarkRead: boolean
     canOpenAppointment: boolean
     canOpenMessage: boolean
     canOpenTask: boolean
+    canOpenInventory: boolean
+    canOpenSupplier: boolean
+    canOpenPurchaseOrder: boolean
+    canOpenSupplierReceipt: boolean
+    canOpenSupplierInvoice: boolean
+    canOpenPriorAuthorization: boolean
+    canOpenInsuranceClaim: boolean
 }) => {
     const router = useRouter()
     const [open, setOpen] = useState(false)
@@ -50,6 +67,7 @@ const StaffNotificationCenter = ({
     const [appointment, setAppointment] = useState<Appointment>()
     const [conversation, setConversation] = useState<ConversationThread>()
     const [task, setTask] = useState<Task>()
+    const [operationalReady, setOperationalReady] = useState(false)
     const [destinationError, setDestinationError] = useState<
         'unavailable' | 'retry'
     >()
@@ -58,6 +76,7 @@ const StaffNotificationCenter = ({
     const sectionHeading = useRef<HTMLHeadingElement>(null)
     const destinationHeading = useRef<HTMLHeadingElement>(null)
     const destinationOpener = useRef<HTMLButtonElement>()
+    const notificationOpener = useRef<HTMLButtonElement>(null)
 
     useEffect(() => () => writeRequest.current?.abort(), [])
 
@@ -120,12 +139,51 @@ const StaffNotificationCenter = ({
                 ? canOpenMessage
                 : destination?.kind === 'task'
                 ? canOpenTask
+                : destination?.kind === 'inventory_item' ||
+                  destination?.kind === 'inventory_lot'
+                ? canOpenInventory
+                : destination?.kind === 'supplier'
+                ? canOpenSupplier
+                : destination?.kind === 'purchase_order'
+                ? canOpenPurchaseOrder
+                : destination?.kind === 'supplier_receipt'
+                ? canOpenSupplierReceipt
+                : destination?.kind === 'supplier_invoice'
+                ? canOpenSupplierInvoice
+                : destination?.kind === 'prior_authorization'
+                ? canOpenPriorAuthorization
+                : destination?.kind === 'insurance_claim'
+                ? canOpenInsuranceClaim
                 : false
         if (!destination || !id || !canOpen) {
             setDestinationError('unavailable')
             return
         }
         const request = new AbortController()
+        if ('type' in destination) {
+            setOperationalReady(false)
+            recheckOperationalNotificationTarget(
+                clinicId,
+                destination,
+                request.signal,
+            ).then(
+                allowed => {
+                    if (request.signal.aborted) return
+                    if (allowed) setOperationalReady(true)
+                    else setDestinationError('unavailable')
+                },
+                cause => {
+                    if (request.signal.aborted) return
+                    const { statusCode } = normalizeAxiosError(cause)
+                    setDestinationError(
+                        statusCode === 403 || statusCode === 404
+                            ? 'unavailable'
+                            : 'retry',
+                    )
+                },
+            )
+            return () => request.abort()
+        }
         const load =
             destination.kind === 'appointment'
                 ? getAppointment(id, { clinicId, signal: request.signal })
@@ -162,6 +220,13 @@ const StaffNotificationCenter = ({
         canOpenAppointment,
         canOpenMessage,
         canOpenTask,
+        canOpenInventory,
+        canOpenSupplier,
+        canOpenPurchaseOrder,
+        canOpenSupplierReceipt,
+        canOpenSupplierInvoice,
+        canOpenPriorAuthorization,
+        canOpenInsuranceClaim,
         clinicId,
         denied,
         destinationRetry,
@@ -172,6 +237,20 @@ const StaffNotificationCenter = ({
     const navigateToTarget = async () => {
         const destination = target && getStaffNotificationTarget(target)
         if (!destination) return
+        if ('type' in destination) {
+            const route = getOperationalWorkspaceRoute(destination)
+            if (!route || !operationalReady) return
+            await router.push(route, undefined, { shallow: true })
+            setTarget(undefined)
+            setAppointment(undefined)
+            setConversation(undefined)
+            setTask(undefined)
+            setDestinationError(undefined)
+            setOperationalReady(false)
+            setFeed(undefined)
+            setOpen(false)
+            return
+        }
         const query =
             destination.kind === 'conversation_thread'
                 ? { tab: 'messages', thread: String(destination.id) }
@@ -255,10 +334,12 @@ const StaffNotificationCenter = ({
         sectionHeading.current?.focus()
         setRefresh(value => value + 1)
     }
+    const openDestination = target ? getStaffNotificationTarget(target) : null
 
     return (
         <>
             <button
+                ref={notificationOpener}
                 type="button"
                 aria-label={
                     unread === undefined
@@ -288,9 +369,13 @@ const StaffNotificationCenter = ({
                         setAppointment(undefined)
                         setConversation(undefined)
                         setTask(undefined)
+                        setOperationalReady(false)
                         setDestinationError(undefined)
                         setFeed(undefined)
                         setOpen(false)
+                        requestAnimationFrame(() =>
+                            notificationOpener.current?.focus(),
+                        )
                     }}>
                     <div className="space-y-4 px-6 py-5 text-sm text-clinic-ink">
                         {denied ? (
@@ -307,6 +392,7 @@ const StaffNotificationCenter = ({
                                             onClick={() => {
                                                 setTarget(undefined)
                                                 setAppointment(undefined)
+                                                setOperationalReady(false)
                                                 setDestinationError(undefined)
                                             }}>
                                             Back to notifications
@@ -315,12 +401,16 @@ const StaffNotificationCenter = ({
                                             ref={destinationHeading}
                                             tabIndex={-1}
                                             className="font-bold">
-                                            {getStaffNotificationTarget(target)
-                                                ?.kind === 'appointment'
+                                            {openDestination &&
+                                            'type' in openDestination
+                                                ? operationalNotificationLabels[
+                                                      openDestination.type
+                                                  ] ??
+                                                  'Operational notification'
+                                                : openDestination?.kind ===
+                                                  'appointment'
                                                 ? 'Appointment details'
-                                                : getStaffNotificationTarget(
-                                                      target,
-                                                  )?.kind ===
+                                                : openDestination?.kind ===
                                                   'conversation_thread'
                                                 ? 'Internal conversation'
                                                 : 'Task details'}
@@ -349,6 +439,45 @@ const StaffNotificationCenter = ({
                                                     }}>
                                                     Retry target
                                                 </button>
+                                            </div>
+                                        ) : openDestination &&
+                                          'type' in openDestination ? (
+                                            <div className="space-y-3">
+                                                {openDestination.kind ===
+                                                    'supplier_invoice' && (
+                                                    <p className="text-clinic-muted">
+                                                        This invoice was
+                                                        recorded for reference.
+                                                        It was not posted.
+                                                    </p>
+                                                )}
+                                                {(openDestination.kind ===
+                                                    'insurance_claim' ||
+                                                    openDestination.kind ===
+                                                        'prior_authorization') && (
+                                                    <p className="text-clinic-muted">
+                                                        This status change does
+                                                        not confirm a payment.
+                                                    </p>
+                                                )}
+                                                {operationalReady ? (
+                                                    <button
+                                                        type="button"
+                                                        className={
+                                                            appointmentButtonClass
+                                                        }
+                                                        onClick={() =>
+                                                            void navigateToTarget()
+                                                        }>
+                                                        Open authorized
+                                                        workspace
+                                                    </button>
+                                                ) : (
+                                                    <p role="status">
+                                                        Rechecking source
+                                                        access…
+                                                    </p>
+                                                )}
                                             </div>
                                         ) : appointment ? (
                                             <>
@@ -526,7 +655,10 @@ const StaffNotificationCenter = ({
                                                                       'task.reassigned'
                                                                     ? 'Task reassigned'
                                                                     : 'Task due date changed'
-                                                                : 'Notification'}
+                                                                : operationalNotificationLabels[
+                                                                      item.type
+                                                                  ] ??
+                                                                  'Notification'}
                                                         </p>
                                                         <p className="text-clinic-muted">
                                                             <time
@@ -565,6 +697,9 @@ const StaffNotificationCenter = ({
                                                                 )
                                                                 setDestinationError(
                                                                     undefined,
+                                                                )
+                                                                setOperationalReady(
+                                                                    false,
                                                                 )
                                                                 setTarget(item)
                                                             }}>
