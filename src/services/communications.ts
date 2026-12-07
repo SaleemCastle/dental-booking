@@ -161,14 +161,14 @@ export const getEngagementConsent = async (
 }
 
 export const deliveryLabels: Record<string, string> = {
-    pending: 'Queued',
+    pending: 'Pending · delivery not confirmed',
     processing: 'Sending',
-    retry: 'Queued for retry',
-    accepted: 'Accepted by provider · delivery not confirmed',
+    retry: 'Pending retry · delivery not confirmed',
+    accepted: 'Accepted · delivery not confirmed',
     delivered: 'Delivered',
     failed: 'Failed',
     suppressed: 'Suppressed',
-    unknown: 'Unknown · investigate before sending again',
+    unknown: 'Unknown · investigate before retrying',
 }
 
 export const deliveryFailureLabels: Record<string, string> = {

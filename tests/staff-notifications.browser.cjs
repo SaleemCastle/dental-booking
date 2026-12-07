@@ -17,6 +17,24 @@ if (
     )
 }
 const inbox = '/api/staff-notifications'
+const preferencePath = `${inbox}/preferences`
+const preferenceEvents = [
+    'appointment.activity',
+    'message.received',
+    'task.assigned',
+    'task.reassigned',
+    'task.due_date_changed',
+    'inventory.low_stock',
+    'inventory.lot_expiring',
+    'procurement.supplier_created',
+    'procurement.supplier_status_changed',
+    'procurement.purchase_order_created',
+    'procurement.purchase_order_replaced',
+    'procurement.supplier_receipt_recorded',
+    'procurement.supplier_invoice_recorded',
+    'insurance.prior_authorization_status_changed',
+    'insurance.claim_status_changed',
+]
 const grants = [
     'staff_notifications.view',
     'staff_notifications.mark_read',
@@ -63,6 +81,19 @@ let appointmentStatus
 let messageStatus
 let taskStatus
 let operationalStatus
+let preferenceStatus
+let preferenceWriteStatus
+const preferences = Object.fromEntries(
+    [37, 42].map(id => [
+        id,
+        preferenceEvents.map(event => ({
+            event,
+            channel: 'in_app',
+            enabled: true,
+        })),
+    ]),
+)
+const preferenceWrites = []
 let hold
 let delayed = []
 const writes = []
@@ -192,6 +223,56 @@ const serve = async ({ method, url, headers, rawPostData }) => {
                 staffWorklist: [],
             },
         }
+    if (url.pathname === preferencePath) {
+        const requestClinic = Number(
+            Object.entries(headers).find(
+                ([name]) => name.toLowerCase() === 'x-tenant-id',
+            )?.[1],
+        )
+        assert.ok(
+            [37, 42].includes(requestClinic),
+            'Preference calls stay scoped to a clinic',
+        )
+        if (method === 'GET') {
+            if (preferenceStatus)
+                return {
+                    status: preferenceStatus,
+                    message: 'Preference access denied',
+                }
+            const result = { data: { preferences: preferences[requestClinic] } }
+            if (
+                hold?.clinic === requestClinic &&
+                hold.paths.includes(url.pathname)
+            ) {
+                delayed.push(url.pathname)
+                await hold.gate.done
+            }
+            return result
+        }
+        assert.equal(method, 'PUT')
+        const preference = JSON.parse(rawPostData)
+        assert.equal(preference.channel, 'in_app')
+        preferenceWrites.push({ clinic: requestClinic, preference })
+        if (preferenceWriteStatus) {
+            if (preferenceWriteStatus === 409) {
+                preferences[requestClinic] = preferences[
+                    requestClinic
+                ].map(item =>
+                    item.event === preference.event
+                        ? { ...item, enabled: true }
+                        : item,
+                )
+            }
+            return {
+                status: preferenceWriteStatus,
+                message: 'Preference update rejected',
+            }
+        }
+        preferences[requestClinic] = preferences[requestClinic].map(item =>
+            item.event === preference.event ? preference : item,
+        )
+        return { data: { preference } }
+    }
     if (url.pathname === '/api/tasks')
         return {
             data: { tasks: [] },
@@ -520,16 +601,156 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     await click('Back to notifications')
     appointmentStatus = undefined
 
+    browser.setStep('notification preferences and clinic-scoped updates')
+    await click('Preferences')
+    await wait(text('Low stock alerts'))
+    await wait(
+        text(
+            'Available channel: In app. Push notifications are not available.',
+        ),
+    )
+    assert.equal(
+        await evaluate(
+            "document.querySelectorAll('[role=dialog] input[type=checkbox]').length",
+        ),
+        15,
+    )
+    assert.equal(
+        await evaluate(
+            "Array.from(document.querySelectorAll('[role=dialog] input[type=checkbox]')).some(input => input.getAttribute('aria-label')?.includes('push'))",
+        ),
+        false,
+    )
+    await evaluate(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\').click()',
+    )
+    await wait(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\')?.checked === false',
+    )
+    assert.deepEqual(preferenceWrites.at(-1), {
+        clinic: 37,
+        preference: {
+            event: 'inventory.low_stock',
+            channel: 'in_app',
+            enabled: false,
+        },
+    })
+    preferenceWriteStatus = 409
+    await evaluate(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\').click()',
+    )
+    await wait(text('This preference changed elsewhere.'))
+    await click('Reload preferences')
+    await wait(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\')?.checked === true',
+    )
+    preferenceWriteStatus = 500
+    await evaluate(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\').click()',
+    )
+    await wait(text('The preference could not be saved.'))
+    await wait(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\')?.checked === true',
+    )
+    preferenceWriteStatus = undefined
+    preferenceStatus = 500
+    await click('Inbox')
+    await click('Preferences')
+    await wait(text('Preferences could not be loaded.'))
+    await click('Retry preferences')
+    preferenceStatus = undefined
+    await wait(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\')?.checked === true',
+    )
+    preferenceStatus = 403
+    await click('Inbox')
+    await click('Preferences')
+    await wait(
+        text('Notification preferences are unavailable for your account.'),
+    )
+    preferenceStatus = undefined
+    await click('Check access')
+    await wait(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\')?.checked === true',
+    )
+    await click('Inbox')
+
+    delayed = []
+    hold = { clinic: 37, paths: [preferencePath], gate: deferred() }
+    await click('Preferences')
+    await waitForDelayed(preferencePath)
+    browser.setStep('clinic switch discards stale preference response')
+    clinicId = 42
+    await refreshSession()
+    await wait(text('Clinic 42'))
+    hold.gate.release()
+    hold = undefined
+    await delay(300)
+    assert.equal(await evaluate(text('Low stock alerts')), false)
+    assert.ok(
+        browser.cancelledRequests.size > 0,
+        'Clinic switch cancels stale preference reads',
+    )
+    await click('Notifications, 1 unread')
+    await wait(rowCount(1))
+    await click('Preferences')
+    await wait(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\')?.checked === true',
+    )
+    await evaluate(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\').click()',
+    )
+    await wait(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\')?.checked === false',
+    )
+    assert.deepEqual(preferenceWrites.at(-1), {
+        clinic: 42,
+        preference: {
+            event: 'inventory.low_stock',
+            channel: 'in_app',
+            enabled: false,
+        },
+    })
+    preferenceWriteStatus = 403
+    await evaluate(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\').click()',
+    )
+    await wait(
+        text('Your permission to change notification preferences was revoked.'),
+    )
+    assert.equal(
+        await evaluate(
+            'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\').disabled',
+        ),
+        true,
+    )
+    preferenceWriteStatus = undefined
+    await click('Check access')
+    await wait(
+        'document.querySelector(\'[aria-label="Low stock alerts in-app alerts"]\')?.checked === false',
+    )
+    await click('Inbox')
+    clinicId = 37
+    await refreshSession()
+    await wait(text('Clinic 37'))
+    await wait(
+        `${bell}?.getAttribute('aria-label') === 'Notifications, 51 unread'`,
+    )
+    await evaluate(`${bell}.click()`)
+    await wait(rowCount(50))
+
     await click('Next')
     await wait(text('Page 2 of 2'))
     await click('Mark read')
     await wait(text('50 unread'))
-    await wait(rowCount(50))
+    await wait(rowCount(1))
     assert.deepEqual(writes[0], { path: `${inbox}/1/read`, clinic: 37 })
     await click('Mark all read')
     await wait(text('1 unread'))
-    await wait(rowCount(1))
+    await wait(rowCount(2))
     assert.deepEqual(writes[1], { path: `${inbox}/read-all`, clinic: 37 })
+    await click('Unread')
+    await wait(rowCount(1))
     await click('Mark read')
     await wait(text('No unread notifications.'))
     await key('Escape', 27)

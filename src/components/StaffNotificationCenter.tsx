@@ -19,6 +19,7 @@ import {
 } from '../services/staff-notifications'
 import AppointmentDialog, { appointmentButtonClass } from './AppointmentDialog'
 import AppointmentSummary from './AppointmentSummary'
+import StaffNotificationPreferences from './StaffNotificationPreferences'
 
 type Feed = Awaited<ReturnType<typeof getStaffNotifications>>
 const filters: NotificationFilter[] = ['all', 'unread']
@@ -52,6 +53,7 @@ const StaffNotificationCenter = ({
 }) => {
     const router = useRouter()
     const [open, setOpen] = useState(false)
+    const [panel, setPanel] = useState<'feed' | 'preferences'>('feed')
     const [filter, setFilter] = useState<NotificationFilter>('all')
     const [page, setPage] = useState(1)
     const [refresh, setRefresh] = useState(0)
@@ -372,6 +374,7 @@ const StaffNotificationCenter = ({
                         setOperationalReady(false)
                         setDestinationError(undefined)
                         setFeed(undefined)
+                        setPanel('feed')
                         setOpen(false)
                         requestAnimationFrame(() =>
                             notificationOpener.current?.focus(),
@@ -384,6 +387,31 @@ const StaffNotificationCenter = ({
                             </p>
                         ) : (
                             <>
+                                {!target && (
+                                    <div
+                                        role="group"
+                                        aria-label="Notification views"
+                                        className="flex gap-2">
+                                        <button
+                                            type="button"
+                                            aria-pressed={panel === 'feed'}
+                                            className={`${appointmentButtonClass} aria-pressed:border-clinic-blue aria-pressed:text-clinic-blue`}
+                                            onClick={() => setPanel('feed')}>
+                                            Inbox
+                                        </button>
+                                        <button
+                                            type="button"
+                                            aria-pressed={
+                                                panel === 'preferences'
+                                            }
+                                            className={`${appointmentButtonClass} aria-pressed:border-clinic-blue aria-pressed:text-clinic-blue`}
+                                            onClick={() =>
+                                                setPanel('preferences')
+                                            }>
+                                            Preferences
+                                        </button>
+                                    </div>
+                                )}
                                 {target && (
                                     <section className="space-y-4">
                                         <button
@@ -538,8 +566,14 @@ const StaffNotificationCenter = ({
                                         )}
                                     </section>
                                 )}
+                                {!target && panel === 'preferences' && (
+                                    <StaffNotificationPreferences
+                                        clinicId={clinicId}
+                                        canUpdate={!denied}
+                                    />
+                                )}
                                 <section
-                                    hidden={Boolean(target)}
+                                    hidden={Boolean(target) || panel !== 'feed'}
                                     className="space-y-4">
                                     <div className="flex flex-wrap items-center justify-between gap-3">
                                         <h2

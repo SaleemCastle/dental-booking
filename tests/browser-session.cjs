@@ -29,6 +29,9 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest, delayRequest }) => 
         [
             '--headless=new',
             '--disable-gpu',
+            // This managed Windows runner denies Chromium's process sandbox.
+            // The browser uses a disposable profile and synthetic local APIs.
+            ...(process.platform === 'win32' ? ['--no-sandbox'] : []),
             '--no-first-run',
             '--no-default-browser-check',
             '--remote-debugging-port=0',
@@ -50,7 +53,7 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest, delayRequest }) => 
         if (socket?.readyState === WebSocket.OPEN) {
             if (closeBrowser) {
                 try {
-                    await send('Browser.close')
+                    await Promise.race([send('Browser.close'), delay(1000)])
                 } catch {}
             }
         }
@@ -108,7 +111,11 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest, delayRequest }) => 
             })
         socket.onclose = () => {
             for (const waiter of pending.values())
-                waiter.reject(new Error('Browser connection closed'))
+                waiter.reject(
+                    new Error(
+                        `Browser connection closed (process ${browser.pid}, exit ${browser.exitCode ?? 'running'}): ${startupError.slice(-2000)}`,
+                    ),
+                )
             pending.clear()
         }
         socket.onmessage = async event => {
