@@ -84,7 +84,7 @@ export default function PatientEngagementHistory({
                         Patient notification history
                     </h3>
                     <p className="mt-1 text-sm text-clinic-muted">
-                        Queued and provider-accepted messages are not confirmed
+                        Pending and provider-accepted messages are not confirmed
                         delivered. Contact details and message contents are not
                         shown here.
                     </p>

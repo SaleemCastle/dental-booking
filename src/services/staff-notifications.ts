@@ -8,6 +8,54 @@ import { insuranceApi } from './insurance'
 
 export type NotificationFilter = 'all' | 'unread'
 
+export const staffNotificationEvents = [
+    'appointment.activity',
+    'message.received',
+    'task.assigned',
+    'task.reassigned',
+    'task.due_date_changed',
+    'inventory.low_stock',
+    'inventory.lot_expiring',
+    'procurement.supplier_created',
+    'procurement.supplier_status_changed',
+    'procurement.purchase_order_created',
+    'procurement.purchase_order_replaced',
+    'procurement.supplier_receipt_recorded',
+    'procurement.supplier_invoice_recorded',
+    'insurance.prior_authorization_status_changed',
+    'insurance.claim_status_changed',
+] as const
+
+export type StaffNotificationEvent = typeof staffNotificationEvents[number]
+
+export interface StaffNotificationPreference {
+    event: StaffNotificationEvent
+    channel: 'in_app'
+    enabled: boolean
+}
+
+export const staffNotificationPreferenceLabels: Record<
+    StaffNotificationEvent,
+    string
+> = {
+    'appointment.activity': 'Appointment activity',
+    'message.received': 'New internal messages',
+    'task.assigned': 'Tasks assigned to me',
+    'task.reassigned': 'Tasks reassigned to me',
+    'task.due_date_changed': 'Task due dates changed',
+    'inventory.low_stock': 'Low stock alerts',
+    'inventory.lot_expiring': 'Inventory lots nearing expiry',
+    'procurement.supplier_created': 'New suppliers',
+    'procurement.supplier_status_changed': 'Supplier status changes',
+    'procurement.purchase_order_created': 'Purchase orders created',
+    'procurement.purchase_order_replaced': 'Purchase orders updated',
+    'procurement.supplier_receipt_recorded': 'Supplier receipts recorded',
+    'procurement.supplier_invoice_recorded': 'Supplier invoices recorded',
+    'insurance.prior_authorization_status_changed':
+        'Prior authorization status changes',
+    'insurance.claim_status_changed': 'Insurance claim status changes',
+}
+
 export interface StaffNotification {
     id: number
     type: string
@@ -267,6 +315,65 @@ interface NotificationPagination {
 }
 
 const path = '/api/staff-notifications'
+
+const isPreference = (value: unknown): value is StaffNotificationPreference => {
+    if (!value || typeof value !== 'object') return false
+    const preference = value as Partial<StaffNotificationPreference>
+    return (
+        staffNotificationEvents.includes(
+            preference.event as StaffNotificationEvent,
+        ) &&
+        preference.channel === 'in_app' &&
+        typeof preference.enabled === 'boolean'
+    )
+}
+
+export const getStaffNotificationPreferences = async (
+    clinicId: number,
+    signal: AbortSignal,
+): Promise<StaffNotificationPreference[]> => {
+    const response = await apiRequestWithSignal<{ preferences: unknown }>(
+        {
+            method: 'get',
+            url: `${path}/preferences`,
+            headers: { 'X-Tenant-Id': clinicId },
+        },
+        signal,
+    )
+    const preferences = response.data?.preferences
+    if (
+        !Array.isArray(preferences) ||
+        preferences.length !== staffNotificationEvents.length ||
+        !preferences.every(isPreference) ||
+        new Set(preferences.map(item => item.event)).size !==
+            staffNotificationEvents.length
+    )
+        throw new Error('Invalid notification preferences.')
+    return preferences as StaffNotificationPreference[]
+}
+
+export const updateStaffNotificationPreference = async (
+    clinicId: number,
+    preference: StaffNotificationPreference,
+    signal: AbortSignal,
+): Promise<StaffNotificationPreference> => {
+    const response = await apiRequestWithSignal<{ preference: unknown }>(
+        {
+            method: 'put',
+            url: `${path}/preferences`,
+            headers: { 'X-Tenant-Id': clinicId },
+            data: preference,
+        },
+        signal,
+    )
+    if (
+        !isPreference(response.data?.preference) ||
+        response.data.preference.event !== preference.event ||
+        response.data.preference.enabled !== preference.enabled
+    )
+        throw new Error('Invalid notification preference response.')
+    return response.data.preference
+}
 
 export const getStaffNotifications = async (
     clinicId: number,

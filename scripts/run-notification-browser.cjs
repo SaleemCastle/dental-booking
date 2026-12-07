@@ -100,14 +100,12 @@ const main = async () => {
         },
     )
     const exit = new Promise(resolve => suite.once('exit', resolve))
-    const result = await Promise.race([
-        exit,
-        delay(180000).then(() => {
-            timedOut = true
-            suite.kill()
-            return exit
-        }),
-    ])
+    const timeout = setTimeout(() => {
+        timedOut = true
+        suite.kill()
+    }, 180000)
+    const result = await exit
+    clearTimeout(timeout)
     if (timedOut) throw new Error('Notification browser suite exceeded its 180 second timeout.')
     assert.equal(result, 0, `Browser suite exited with ${result}`)
 }

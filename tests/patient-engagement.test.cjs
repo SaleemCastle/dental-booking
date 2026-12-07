@@ -116,9 +116,21 @@ async function main() {
     assert.equal(calls[3].config.headers['X-Tenant-Id'], 42)
     assert.equal(consent.status, 'withdrawn')
 
-    assert.match(service.deliveryLabels.pending, /Queued/)
+    assert.match(service.deliveryLabels.pending, /Pending/)
     assert.match(service.deliveryLabels.accepted, /not confirmed/)
     assert.doesNotMatch(service.deliveryLabels.accepted, /delivered/i)
+    for (const status of [
+        'pending',
+        'accepted',
+        'delivered',
+        'failed',
+        'unknown',
+        'suppressed',
+    ])
+        assert.ok(
+            service.deliveryLabels[status],
+            `Expected a clear ${status} delivery label`,
+        )
     assert.equal(
         service.deliveryFailureLabels.notification_stale,
         'The reminder was more than 24 hours late.',
@@ -209,7 +221,7 @@ async function main() {
         renderToStaticMarkup(React.createElement(History, { patientId: 4 }))
     let historyHtml = renderHistory()
     assert.equal(historyKeys.at(-1)[1], 37)
-    assert.match(historyHtml, /Accepted by provider · delivery not confirmed/)
+    assert.match(historyHtml, /Accepted · delivery not confirmed/)
     assert.doesNotMatch(
         historyHtml,
         /private@example\.test|Private message body/,

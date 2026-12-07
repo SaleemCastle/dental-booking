@@ -316,6 +316,53 @@ const run = async () => {
         },
     ])
 
+    const prefs = service.staffNotificationEvents.map(event => ({
+        event,
+        channel: 'in_app',
+        enabled: true,
+    }))
+    response = { data: { preferences: prefs } }
+    assert.deepEqual(
+        await service.getStaffNotificationPreferences(8, signal),
+        prefs,
+    )
+    assert.deepEqual(calls.at(-1), {
+        config: {
+            method: 'get',
+            url: '/api/staff-notifications/preferences',
+            headers: { 'X-Tenant-Id': 8 },
+        },
+        signal,
+    })
+    response = { data: { preference: { ...prefs[0], enabled: false } } }
+    assert.deepEqual(
+        await service.updateStaffNotificationPreference(
+            42,
+            { ...prefs[0], enabled: false },
+            signal,
+        ),
+        { ...prefs[0], enabled: false },
+    )
+    assert.deepEqual(calls.at(-1), {
+        config: {
+            method: 'put',
+            url: '/api/staff-notifications/preferences',
+            headers: { 'X-Tenant-Id': 42 },
+            data: { ...prefs[0], enabled: false },
+        },
+        signal,
+    })
+    response = { data: { preferences: prefs.slice(1) } }
+    await assert.rejects(service.getStaffNotificationPreferences(8, signal))
+    response = { data: { preference: { ...prefs[0], channel: 'push' } } }
+    await assert.rejects(
+        service.updateStaffNotificationPreference(
+            8,
+            { ...prefs[0], enabled: false },
+            signal,
+        ),
+    )
+
     const sourceReads = []
     const scopedApi = {
         apiClient: {
@@ -365,6 +412,7 @@ const run = async () => {
         '../services/staff-notifications': service,
         './AppointmentDialog': {},
         './AppointmentSummary': {},
+        './StaffNotificationPreferences': { default: () => null },
     }).default
     const html = renderToStaticMarkup(
         React.createElement(Center, {
