@@ -162,7 +162,8 @@ const onRequest = async ({ method, url, payload }) => {
     }
     if (
         (url.pathname === '/api/tasks' && method === 'POST') ||
-        (/^\/api\/tasks\/\d+\/status$/.test(url.pathname) && method === 'PATCH')
+        (/^\/api\/tasks\/\d+(?:\/status)?$/.test(url.pathname) &&
+            method === 'PATCH')
     ) {
         if (holdWrite)
             await new Promise(resolve => {
@@ -193,11 +194,15 @@ const onRequest = async ({ method, url, payload }) => {
             tasks.push(task)
             return { status: 201, data: { task } }
         }
-        assert.deepEqual(payload, { status: 'completed' })
-        const task = tasks.find(
-            task => task.id === Number(url.pathname.split('/')[3]),
-        )
+        const taskId = Number(url.pathname.split('/')[3])
+        const task = tasks.find(task => task.id === taskId)
         if (!task) return { status: 404, message: 'Task no longer exists.' }
+        if (!url.pathname.endsWith('/status')) {
+            assert.equal(payload.patient_id, task.patient_id)
+            Object.assign(task, payload)
+            return { data: { task } }
+        }
+        assert.deepEqual(payload, { status: 'completed' })
         Object.assign(task, {
             status: 'completed',
             completed_at: '2026-10-17T15:00:00Z',
@@ -239,6 +244,7 @@ const run = async () => {
         await wait(navigation)
         await evaluate(`${navigation}.click()`)
         await click('View patient Jane Doe')
+        await click('Next Treatment')
         await wait(panel)
     }
     await reload()
@@ -267,6 +273,13 @@ const run = async () => {
     await select('#follow-up-priority', 'urgent')
     await select('#follow-up-assignee_id', '91')
     await select('#follow-up-appointment_id', '8')
+    await fill('#follow-up-patient_reminder_at', '2027-01-15T09:30')
+    assert.equal(
+        await evaluate(
+            `${dialog}.querySelector('#follow-up-patient_reminder_at').labels[0].htmlFor`,
+        ),
+        'follow-up-patient_reminder_at',
+    )
     writeFailure = 422
     await click('Save follow-up')
     await wait(dialogText('Assignee no longer exists.'))
@@ -302,6 +315,7 @@ const run = async () => {
         due_date: '2026-10-16',
         priority: 'urgent',
         description: 'Call after treatment.',
+        patient_reminder_at: new Date('2027-01-15T09:30').toISOString(),
     })
     await wait(text('Another staff member'))
     await click('Complete follow-up 1')
@@ -314,10 +328,14 @@ const run = async () => {
         ),
         false,
     )
+    await click('Back to patient list')
     await click('View patient Pat Smith')
+    await click('Next Treatment')
     await wait(text('No follow-ups for this patient yet.'))
     assert.equal(await evaluate(text('Call after treatment.')), false)
+    await click('Back to patient list')
     await click('View patient Jane Doe')
+    await click('Next Treatment')
     await wait(text('Call after treatment.'))
 
     directoryFailure = true
@@ -346,6 +364,15 @@ const run = async () => {
     appointmentFailure = false
     await click('Retry follow-ups')
     await wait(`document.querySelector('[aria-label="Complete follow-up 2"]')`)
+    await click('Edit follow-up 2')
+    await fill('#follow-up-patient_reminder_at', '2027-02-12T10:45')
+    await click('Save changes')
+    await wait(text('Follow-up updated.'))
+    assert.equal(
+        writes().at(-1).payload.patient_reminder_at,
+        new Date('2027-02-12T10:45').toISOString(),
+    )
+    assert.equal(writes().at(-1).path, '/api/tasks/2')
     holdWrite = true
     await evaluate(
         `(() => { const button = document.querySelector('[aria-label="Complete follow-up 2"]'); button.click(); button.click(); })()`,
@@ -353,7 +380,7 @@ const run = async () => {
     for (let attempt = 0; attempt < 100 && !releaseWrite; attempt++)
         await delay(50)
     assert.ok(releaseWrite)
-    assert.equal(writes().filter(item => item.method === 'PATCH').length, 2)
+    assert.equal(writes().filter(item => item.method === 'PATCH').length, 3)
     listFailure = 500
     holdWrite = false
     releaseWrite()

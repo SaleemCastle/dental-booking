@@ -12,7 +12,12 @@ import {
 import { formatNoteDate } from '../lib/clinical-notes'
 import { appointmentStatusLabels } from '../lib/appointment-workflow'
 import { Appointment, getAppointments } from '../services/appointments'
-import { TaskAssignee, TaskPayload, getTaskAssignees } from '../services/tasks'
+import {
+    Task,
+    TaskAssignee,
+    TaskPayload,
+    getTaskAssignees,
+} from '../services/tasks'
 import AppointmentDialog, {
     appointmentButtonClass as buttonClass,
     appointmentInputClass as inputClass,
@@ -23,11 +28,15 @@ import InputError from './InputError'
 const FollowUpForm = ({
     patient,
     canCreate,
+    canUpdate = false,
+    task,
     onSave,
     onClose,
 }: {
     patient: Patient
     canCreate: boolean
+    canUpdate?: boolean
+    task?: Task
     onSave: (payload: TaskPayload) => Promise<void>
     onClose: () => void
 }) => {
@@ -35,20 +44,36 @@ const FollowUpForm = ({
     const permissions = getUserPermissionSet(
         status === 'authenticated' ? user : null,
     )
-    const allowed = canCreate && permissions.has('tasks.create')
+    const editing = Boolean(task)
+    const allowed = editing
+        ? canUpdate && permissions.has('tasks.update')
+        : canCreate && permissions.has('tasks.create')
     const canViewAppointments = permissions.has('appointments.view')
     const currentUserId = Number(user?.id)
     const self =
         Number.isSafeInteger(currentUserId) && currentUserId > 0
             ? { id: currentUserId, name: `${user?.name ?? 'Me'} (me)` }
             : null
-    const [values, setValues] = useState<TaskValues>({
-        appointment_id: '',
-        assignee_id: self ? String(self.id) : '',
-        due_date: '',
-        priority: 'normal',
-        description: '',
-    })
+    const [values, setValues] = useState<TaskValues>(() => ({
+        appointment_id:
+            task?.appointment_id == null ? '' : String(task.appointment_id),
+        assignee_id: task
+            ? String(task.assignee_id)
+            : self
+            ? String(self.id)
+            : '',
+        due_date: task?.due_date ?? '',
+        priority: task?.priority ?? 'normal',
+        description: task?.description ?? '',
+        patient_reminder_at: task?.patient_reminder_at
+            ? new Date(
+                  new Date(task.patient_reminder_at).getTime() -
+                      new Date().getTimezoneOffset() * 60000,
+              )
+                  .toISOString()
+                  .slice(0, 16)
+            : '',
+    }))
     const [errors, setErrors] = useState<ApiFieldErrors>({})
     const [message, setMessage] = useState('')
     const [saving, setSaving] = useState(false)
@@ -141,7 +166,7 @@ const FollowUpForm = ({
     })
     return (
         <AppointmentDialog
-            title="Create follow-up"
+            title={editing ? 'Update follow-up' : 'Create follow-up'}
             closeLabel="Close follow-up"
             busy={saving}
             initialFocus={textRef}
@@ -190,6 +215,31 @@ const FollowUpForm = ({
                                 values.description,
                             ).length.toLocaleString()}{' '}
                             / 16,000 characters
+                        </p>
+                    </div>
+                    <div>
+                        <label
+                            htmlFor="follow-up-patient_reminder_at"
+                            className="text-sm font-bold text-clinic-ink">
+                            Patient reminder time (optional)
+                        </label>
+                        <input
+                            {...fieldProps('patient_reminder_at')}
+                            type="datetime-local"
+                            value={values.patient_reminder_at}
+                            onChange={event =>
+                                update(
+                                    'patient_reminder_at',
+                                    event.target.value,
+                                )
+                            }
+                        />
+                        {fieldError('patient_reminder_at')}
+                        <p className="mt-1 text-xs text-clinic-muted">
+                            Requires the clinic&apos;s follow-up notification
+                            settings, a verified patient contact, and current
+                            consent. Reminders more than 24 hours late are
+                            suppressed.
                         </p>
                     </div>
                     <div>
@@ -384,7 +434,11 @@ const FollowUpForm = ({
                         type="submit"
                         className={primaryClass}
                         disabled={saving || !allowed || forbidden}>
-                        {saving ? 'Saving...' : 'Save follow-up'}
+                        {saving
+                            ? 'Saving...'
+                            : editing
+                            ? 'Save changes'
+                            : 'Save follow-up'}
                     </button>
                 </div>
             </form>

@@ -771,6 +771,7 @@ const main = async () => {
         isLoading: false,
     }
     const Dashboard = compileModule('components/OverviewDashboard.tsx', {
+        'next/router': { useRouter: () => ({ query: {} }) },
         '../hooks/tasks': {
             useAssignedTasks: () => ({
                 retry: async () => {},
@@ -906,9 +907,13 @@ const main = async () => {
 
     let detailState
     const Details = compileModule('components/AppointmentDetails.tsx', {
-        './AppointmentSummary': compileModule('components/AppointmentSummary.tsx', {
-            '../lib/appointment-workflow': workflow,
-        }),
+        './PatientEngagementHistory': () => null,
+        './AppointmentSummary': compileModule(
+            'components/AppointmentSummary.tsx',
+            {
+                '../lib/appointment-workflow': workflow,
+            },
+        ),
         '../hooks/appointments': {
             useAppointment: () => detailState,
             useAppointmentMutationSync: () => async () => {},

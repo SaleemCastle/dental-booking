@@ -24,6 +24,7 @@ import AppointmentDialog, {
 } from './AppointmentDialog'
 import InputError from './InputError'
 import AppointmentSummary from './AppointmentSummary'
+import PatientEngagementHistory from './PatientEngagementHistory'
 
 const actionLabels = {
     checked_in: 'Check in',
@@ -168,6 +169,16 @@ const AppointmentDetails = ({
                 ) : (
                     <>
                         <AppointmentSummary appointment={appointment} />
+                        <p className="text-sm text-clinic-muted">
+                            Patient reminders use the clinic&apos;s configured
+                            notification schedule. Booking and rescheduling can
+                            queue eligible notices; provider acceptance does not
+                            confirm delivery.
+                        </p>
+                        <PatientEngagementHistory
+                            key={`appointment-history-${appointment.id}`}
+                            appointmentId={appointment.id}
+                        />
                         {(actionError ||
                             Object.values(fieldErrors).some(
                                 messages => messages.length,

@@ -18,6 +18,7 @@ export interface TaskValues {
     due_date: string
     priority: TaskPriority
     description: string
+    patient_reminder_at: string
 }
 export const validateTask = (values: TaskValues): ApiFieldErrors => {
     const errors: ApiFieldErrors = {}
@@ -49,6 +50,15 @@ export const validateTask = (values: TaskValues): ApiFieldErrors => {
         errors.description = [
             'Descriptions must be 16,000 characters or fewer.',
         ]
+    if (values.patient_reminder_at) {
+        const reminder = new Date(values.patient_reminder_at)
+        if (Number.isNaN(reminder.getTime()))
+            errors.patient_reminder_at = ['Enter a valid reminder time.']
+        else if (reminder.getTime() <= Date.now())
+            errors.patient_reminder_at = [
+                'Choose a reminder time in the future.',
+            ]
+    }
     return errors
 }
 export const taskPayload = (
@@ -63,6 +73,9 @@ export const taskPayload = (
     due_date: values.due_date,
     priority: values.priority,
     description: values.description.trim(),
+    patient_reminder_at: values.patient_reminder_at
+        ? new Date(values.patient_reminder_at).toISOString()
+        : null,
 })
 
 export type TaskDueFilter = 'all' | 'today' | 'overdue'

@@ -135,7 +135,7 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest, delayRequest }) => 
             )
                 cancelledRequests.add(item.params.requestId)
             else if (item.method === 'Fetch.requestPaused') {
-                const { requestId, request, networkId } = item.params
+                const { requestId, request } = item.params
                 try {
                     if (!onRequest) {
                         const milliseconds = delayRequest(new URL(request.url))
@@ -218,12 +218,9 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest, delayRequest }) => 
                                   ).toString('base64'),
                     })
                 } catch (error) {
-                    // A delayed fixture can finish after the application aborts
-                    // its XHR. Chrome has already discarded that interception.
-                    if (
-                        cancelledRequests.has(networkId) &&
-                        /Invalid InterceptionId/.test(error.message)
-                    )
+                    // Navigation can discard a paused request while its mock
+                    // backend callback is still resolving.
+                    if (/Invalid InterceptionId/.test(error.message))
                         return
                     errors.push(error.stack)
                     await send('Fetch.failRequest', {
@@ -267,7 +264,9 @@ exports.openBrowser = async ({ origin, apiOrigin, onRequest, delayRequest }) => 
         const setStep = step => {
             currentStep = step
         }
-        const wait = async (expression, timeout = 10000) => {
+        // Development bundles can be large on Windows; allow the browser time
+        // to fetch and hydrate them after a hard navigation.
+        const wait = async (expression, timeout = 30000) => {
             const deadline = Date.now() + timeout
             for (
                 let attempt = 0;

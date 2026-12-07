@@ -1,12 +1,14 @@
 import React, { useState } from 'react'
 import useSWR from 'swr'
 import { useAuthSession } from '../context/AuthSessionContext'
-import { getBillingPermissions } from '../lib/permissions'
+import { getBillingPermissions, getUserPermissionSet } from '../lib/permissions'
 import { normalizeAxiosError } from '../lib/api'
 import {
     CommunicationHistoryEvent,
+    CommunicationHistoryPage,
     communicationRequest,
     deliveryLabels,
+    deliveryFailureLabels,
 } from '../services/communications'
 import { appointmentButtonClass as button } from './AppointmentDialog'
 
@@ -17,8 +19,12 @@ export default function CommunicationHistory({
 }) {
     const { user, currentTenant } = useAuthSession()
     const [page, setPage] = useState(1)
-    const allowed = getBillingPermissions(user).canViewInvoices
-    const { data, error, mutate } = useSWR(
+    const allowed =
+        getBillingPermissions(user).canViewInvoices &&
+        (getUserPermissionSet(user) as Set<string>).has(
+            'messaging.history_view',
+        )
+    const { data, error, isValidating, mutate } = useSWR(
         currentTenant && allowed
             ? [
                   'invoice-communications',
@@ -29,7 +35,10 @@ export default function CommunicationHistory({
               ]
             : null,
         () =>
-            communicationRequest<CommunicationHistoryEvent[]>(
+            communicationRequest<
+                | CommunicationHistoryEvent[]
+                | CommunicationHistoryPage<CommunicationHistoryEvent>
+            >(
                 currentTenant.id,
                 'get',
                 `/api/invoices/${invoiceId}/communications`,
@@ -39,8 +48,19 @@ export default function CommunicationHistory({
         { shouldRetryOnError: false },
     )
     if (!allowed) return null
-    const meta =
-        (data?.meta?.pagination as typeof data.meta | undefined) ?? data?.meta
+    const responsePage = data?.data
+    const events = Array.isArray(responsePage)
+        ? responsePage
+        : Array.isArray(responsePage?.data)
+        ? responsePage.data
+        : []
+    const meta = ((data?.meta?.pagination as
+        | Record<string, unknown>
+        | undefined) ??
+        data?.meta ??
+        (!Array.isArray(responsePage) ? responsePage : undefined)) as
+        | Record<string, unknown>
+        | undefined
     const last = Number(meta?.last_page ?? meta?.lastPage ?? 1)
     return (
         <section
@@ -48,37 +68,48 @@ export default function CommunicationHistory({
             className="space-y-3 border-t border-clinic-line pt-5">
             <h3 className="font-extrabold">Communication delivery history</h3>
             <p className="text-sm text-clinic-muted">
-                Sent means the provider accepted the message. Only supported
-                providers confirm delivery; email has no inbox confirmation.
+                Queued and provider-accepted messages are not confirmed
+                delivered.
             </p>
             <button
                 type="button"
                 className={button}
-                onClick={() => void mutate()}>
+                disabled={isValidating}
+                onClick={() => void mutate().catch(() => undefined)}>
                 Refresh delivery history
             </button>
             {error ? (
-                <p role="alert">{normalizeAxiosError(error).message}</p>
+                <p role="alert">
+                    {normalizeAxiosError(error).message}{' '}
+                    <button
+                        type="button"
+                        className={button}
+                        disabled={isValidating}
+                        onClick={() => void mutate().catch(() => undefined)}>
+                        Retry history
+                    </button>
+                </p>
             ) : !data ? (
                 <p role="status">Loading communications…</p>
-            ) : !Array.isArray(data.data) ? (
+            ) : !Array.isArray(responsePage) &&
+              !Array.isArray(responsePage?.data) ? (
                 <p role="alert">Communication history could not be read.</p>
-            ) : !data.data.length ? (
+            ) : !events.length ? (
                 <p>No communications recorded for this invoice.</p>
             ) : (
                 <ul className="space-y-3">
-                    {data.data.map(event => (
+                    {events.map(event => (
                         <li
                             key={event.id}
                             className="rounded-lg border border-clinic-line p-4">
-                            <p className="font-semibold">{event.event_type}</p>
+                            <p className="font-semibold">{event.event}</p>
                             <p className="text-sm">
                                 {event.created_at} ·{' '}
                                 {event.trigger ?? 'Recorded event'}
                             </p>
-                            {event.selection_outcome && (
+                            {event.selection_status && (
                                 <p className="text-sm">
-                                    Selection: {event.selection_outcome}
+                                    Selection: {event.selection_status}
                                 </p>
                             )}
                             <ul>
@@ -98,7 +129,10 @@ export default function CommunicationHistory({
                                         {delivery.failure_reason && (
                                             <p>
                                                 Reason:{' '}
-                                                {delivery.failure_reason}
+                                                {deliveryFailureLabels[
+                                                    delivery.failure_reason
+                                                ] ??
+                                                    'A delivery reason was recorded.'}
                                             </p>
                                         )}
                                     </li>

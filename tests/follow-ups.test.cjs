@@ -50,6 +50,7 @@ async function main() {
         due_date: '2026-10-17',
         priority: 'high',
         description: ' Call patient. ',
+        patient_reminder_at: '',
     }
     assert.deepEqual(workflow.validateTask(values), {})
     for (const date of [
@@ -90,6 +91,26 @@ async function main() {
         workflow.validateTask({ ...values, appointment_id: '-1' })
             .appointment_id,
     )
+    assert.ok(
+        workflow.validateTask({ ...values, patient_reminder_at: 'not-a-date' })
+            .patient_reminder_at,
+    )
+    assert.ok(
+        workflow.validateTask({
+            ...values,
+            patient_reminder_at: '2020-01-01T09:00',
+        }).patient_reminder_at,
+    )
+    const futureReminder = new Date(Date.now() + 86400000)
+        .toISOString()
+        .slice(0, 16)
+    assert.equal(
+        workflow.validateTask({
+            ...values,
+            patient_reminder_at: futureReminder,
+        }).patient_reminder_at,
+        undefined,
+    )
     assert.deepEqual(workflow.taskPayload(4, values), {
         patient_id: 4,
         appointment_id: 8,
@@ -97,6 +118,7 @@ async function main() {
         due_date: '2026-10-17',
         priority: 'high',
         description: 'Call patient.',
+        patient_reminder_at: null,
     })
     assert.equal(
         workflow.taskPayload(4, { ...values, appointment_id: '' })
@@ -109,6 +131,10 @@ async function main() {
         '../lib/api': {
             apiClient: {
                 postData: async (...args) => {
+                    requests.push(args)
+                    return { task: fixture }
+                },
+                patchData: async (...args) => {
                     requests.push(args)
                     return { task: fixture }
                 },
@@ -130,6 +156,14 @@ async function main() {
     const payload = workflow.taskPayload(4, values)
     assert.deepEqual(await service.createTask(payload), fixture)
     assert.deepEqual(requests.pop(), ['/api/tasks', payload])
+    assert.deepEqual(
+        await service.updateTask(11, { patient_reminder_at: null }),
+        fixture,
+    )
+    assert.deepEqual(requests.pop(), [
+        '/api/tasks/11',
+        { patient_reminder_at: null },
+    ])
     assert.deepEqual(await service.getTaskAssignees(), [
         { id: 90, name: 'Staff user' },
     ])
