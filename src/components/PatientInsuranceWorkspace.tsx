@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuthSession } from '../context/AuthSessionContext'
 import { getInsurancePermissions } from '../lib/permissions'
 import { insuranceApi, InsuranceOptions, InsuranceRecord } from '../services/insurance'
@@ -556,7 +556,7 @@ function PriorAuthorizationWorkflow({
     )
 }
 
-export default function PatientInsuranceWorkspace({ patient }: { patient: Patient }) {
+export default function PatientInsuranceWorkspace({ patient, notificationTarget = null }: { patient: Patient; notificationTarget?: { kind: 'insurance_claim' | 'prior_authorization'; id: number } | null }) {
     const { currentTenant, user } = useAuthSession()
     const access = useMemo(() => getInsurancePermissions(user), [user])
     const [associations, setAssociations] = useState<InsuranceRecord[]>([])
@@ -569,6 +569,38 @@ export default function PatientInsuranceWorkspace({ patient }: { patient: Patien
     const patientId = patient.id
     const options = useMemo<InsuranceOptions | null>(() => currentTenant?.id ? { tenantId: currentTenant.id } : null, [currentTenant?.id])
     const { start: startPatientLoad } = useInsuranceRequest()
+    const [notificationRecord, setNotificationRecord] = useState<InsuranceRecord | null>(null)
+    const [notificationLoading, setNotificationLoading] = useState(false)
+    const [notificationUnavailable, setNotificationUnavailable] = useState(false)
+    const [notificationRetry, setNotificationRetry] = useState(0)
+    const canReadNotificationTarget = notificationTarget?.kind === 'insurance_claim'
+        ? access.claimsView
+        : notificationTarget?.kind === 'prior_authorization' && access.priorAuthorizationsView
+    const loadNotificationTarget = useCallback(async (signal: AbortSignal) => {
+        if (!options || !notificationTarget || !canReadNotificationTarget) return
+        setNotificationLoading(true)
+        setNotificationUnavailable(false)
+        setNotificationRecord(null)
+        try {
+            const scoped = { ...options, signal }
+            const record = notificationTarget.kind === 'insurance_claim'
+                ? await insuranceApi.claims.show(scoped, patient.id, notificationTarget.id)
+                : await insuranceApi.authorizations.show(scoped, patient.id, notificationTarget.id)
+            if (signal.aborted) return
+            if (record.id === notificationTarget.id) setNotificationRecord(record)
+            else setNotificationUnavailable(true)
+        } catch {
+            if (!signal.aborted) setNotificationUnavailable(true)
+        } finally {
+            if (!signal.aborted) setNotificationLoading(false)
+        }
+    }, [canReadNotificationTarget, notificationTarget, options, patient.id])
+    useEffect(() => {
+        if (!notificationTarget) return
+        const controller = new AbortController()
+        void loadNotificationTarget(controller.signal)
+        return () => controller.abort()
+    }, [loadNotificationTarget, notificationTarget, notificationRetry])
 
     const load = useCallback(async () => {
         if (!options || !access.patientView) { setAssociations([]); setLoading(false); return }
@@ -596,6 +628,15 @@ export default function PatientInsuranceWorkspace({ patient }: { patient: Patien
     useEffect(() => { void load() }, [load])
 
     if (!options) return <p role="status" className="rounded-md border border-dashed border-clinic-line p-5 text-sm text-clinic-muted">Insurance records require an active clinic session.</p>
+    if (notificationTarget) {
+        if (!canReadNotificationTarget) return <p role="alert" className="rounded-md border border-dashed border-clinic-line p-5 text-sm text-clinic-muted">This notification target is unavailable.</p>
+        return <section aria-label="Insurance notification record" className="rounded-md border border-clinic-line bg-white p-5">
+            <h2 className="text-base font-bold text-clinic-ink">{notificationTarget.kind === 'insurance_claim' ? 'Insurance claim status' : 'Prior authorization status'}</h2>
+            {notificationLoading && <p role="status" className="mt-3 text-sm text-clinic-muted">Loading record…</p>}
+            {notificationUnavailable && <div role="alert" className="mt-3"><p className="text-sm text-clinic-muted">This notification target is unavailable.</p><button type="button" className="mt-2 rounded border border-clinic-line px-3 py-2 text-sm" onClick={() => setNotificationRetry(value => value + 1)}>Retry</button></div>}
+            {notificationRecord && <div className="mt-3 text-sm text-clinic-ink"><p>Record #{notificationRecord.id}</p><p className="mt-1">Current recorded status: {text(notificationRecord, 'status') || 'Not available'}</p><p className="mt-2 text-xs text-clinic-muted">This status is an operational record and does not confirm a payment.</p></div>}
+        </section>
+    }
     if (!access.patientView) return <p role="alert" className="rounded-md border border-rose-200 bg-clinic-rose p-5 text-sm text-rose-800">You do not have permission to view this patient&apos;s insurance records.</p>
 
     const createAssociation = async (input: Record<string, string | number | boolean | null>) => {

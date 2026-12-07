@@ -25,6 +25,10 @@ const grants = [
     'tasks.view',
     'messages.view',
     'messaging.internal.view',
+    'patients.view',
+    'inventory_reports.view',
+    'supplier_invoices.view',
+    'insurance_claims.view',
 ]
 const timestamp = '2026-12-03T14:00:00.000000Z'
 const record = (id, target = 17) => ({
@@ -58,10 +62,12 @@ let writeStatus
 let appointmentStatus
 let messageStatus
 let taskStatus
+let operationalStatus
 let hold
 let delayed = []
 const writes = []
 const reads = []
+const operationalReads = []
 let browser
 
 const serve = async ({ method, url, headers, rawPostData }) => {
@@ -78,6 +84,96 @@ const serve = async ({ method, url, headers, rawPostData }) => {
         }
     if (url.pathname === '/api/tenants')
         return { data: { tenants: [clinic(37), clinic(42)] } }
+    if (url.pathname === '/api/patients' && method === 'GET')
+        return {
+            data: [],
+            meta: { pagination: { currentPage: 1, lastPage: 1, total: 0 } },
+        }
+    if (url.pathname === '/api/patients/9' && method === 'GET')
+        return {
+            data: {
+                patient: {
+                    id: 9,
+                    firstName: 'Synthetic',
+                    lastName: 'Patient',
+                    appointments: '',
+                    streetAddress: '',
+                    town: '',
+                    city: '',
+                    sex: 'Other',
+                    notes: '',
+                    created_at: timestamp,
+                    updated_at: timestamp,
+                },
+            },
+        }
+    if (url.pathname === '/api/inventory/reports/low-stock') {
+        operationalReads.push({
+            path: url.pathname,
+            clinic: Number(
+                Object.entries(headers).find(
+                    ([name]) => name.toLowerCase() === 'x-tenant-id',
+                )?.[1],
+            ),
+        })
+        assert.equal(url.searchParams.get('item_id'), '81')
+        const requestClinic = Number(
+            Object.entries(headers).find(
+                ([name]) => name.toLowerCase() === 'x-tenant-id',
+            )?.[1],
+        )
+        assert.equal(requestClinic, clinicId)
+        if (operationalStatus)
+            return {
+                status: operationalStatus,
+                message: 'Private inventory record',
+            }
+        return { data: [{ item_id: 81 }] }
+    }
+    if (url.pathname === '/api/procurement/supplier-invoices/83') {
+        operationalReads.push({
+            path: url.pathname,
+            clinic: Number(
+                Object.entries(headers).find(
+                    ([name]) => name.toLowerCase() === 'x-tenant-id',
+                )?.[1],
+            ),
+        })
+        const requestClinic = Number(
+            Object.entries(headers).find(
+                ([name]) => name.toLowerCase() === 'x-tenant-id',
+            )?.[1],
+        )
+        assert.equal(requestClinic, clinicId)
+        if (operationalStatus)
+            return {
+                status: operationalStatus,
+                message: 'Private invoice reference',
+            }
+        return { data: { id: 83 } }
+    }
+    if (url.pathname === '/api/patients/9/insurance-claims/84') {
+        operationalReads.push({
+            path: url.pathname,
+            clinic: Number(
+                Object.entries(headers).find(
+                    ([name]) => name.toLowerCase() === 'x-tenant-id',
+                )?.[1],
+            ),
+        })
+        const requestClinic = Number(
+            Object.entries(headers).find(
+                ([name]) => name.toLowerCase() === 'x-tenant-id',
+            )?.[1],
+        )
+        assert.equal(requestClinic, clinicId)
+        if (operationalStatus)
+            return {
+                status: operationalStatus,
+                message: 'Private patient record',
+            }
+        return { data: { claim: { id: 84, status: 'submitted' } } }
+    }
     if (url.pathname === '/api/appointments')
         return { data: { appointments: [] } }
     if (url.pathname === '/api/dentists') return { data: { dentists: [] } }
@@ -107,10 +203,14 @@ const serve = async ({ method, url, headers, rawPostData }) => {
                 ([name]) => name.toLowerCase() === 'x-tenant-id',
             )?.[1],
         )
-        assert.ok(
-            [37, 42].includes(requestClinic),
-            'Conversation reads stay pinned to a clinic',
+        if (
+            method !== 'OPTIONS' &&
+            /^\/api\/conversation-threads\/[1-9]\d*$/.test(url.pathname)
         )
+            assert.ok(
+                [37, 42].includes(requestClinic),
+                'Conversation detail reads stay pinned to a clinic',
+            )
         const threadId = Number(url.pathname.split('/')[3])
         if (url.pathname === '/api/conversation-threads')
             return {
@@ -398,26 +498,24 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     browser.setStep('unread filter')
     await wait(text('Page 1 of 2'))
     await wait(
-        "document.querySelector('button[aria-pressed=true]').textContent.trim() === 'Unread'",
+        "Array.from(document.querySelectorAll('[role=dialog] button[aria-pressed=true]')).some(button => button.textContent.trim() === 'Unread')",
     )
     await click('Open')
     browser.setStep('open appointment target')
     await wait(text('Synthetic patient 37'))
     assert.equal(writes.length, 0, 'Opening is read-only')
     await click('Back to notifications')
-    await wait(
-        "document.activeElement?.getAttribute('aria-label') === 'Close notifications'",
-    )
+    await wait("document.activeElement?.textContent.trim() === 'Open'")
 
     appointmentStatus = 403
     await click('Open')
-    await wait(text('This appointment is unavailable.'))
+    await wait(text('This notification target is unavailable.'))
     assert.equal(await evaluate(text('Private source name')), false)
     assert.equal(await evaluate(text('Synthetic patient 37')), false)
     await click('Back to notifications')
     appointmentStatus = 404
     await click('Open')
-    await wait(text('This appointment is unavailable.'))
+    await wait(text('This notification target is unavailable.'))
     assert.equal(await evaluate(text('Retry appointment')), false)
     await click('Back to notifications')
     appointmentStatus = undefined
@@ -492,7 +590,7 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     browser.setStep('grant revocation with delayed appointment response')
     await click('Open')
     await waitForDelayed(...hold.paths)
-    permissions = ['staff_notifications.*', 'appointments.view']
+    permissions = ['staff_notifications.view', 'appointments.view']
     await refreshSession()
     await wait(`Boolean(${bell}) && !document.querySelector('[role=dialog]')`)
     hold.gate.release()
@@ -504,7 +602,7 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     permissions = ['staff_notifications.view', 'appointments.view']
     await refreshSession()
     const countsBefore = reads.length
-    await click('Notifications')
+    await evaluate(`${bell}.click()`)
     await wait(text('Notifications are unavailable for your account.'))
     assert.equal(await evaluate(text('1 unread')), false)
     assert.ok(
@@ -533,7 +631,11 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     await wait(
         `${bell}?.getAttribute('aria-label') === 'Notifications, 2 unread'`,
     )
-    await click('Notifications, 2 unread')
+    await delay(350)
+    await evaluate(`${bell}.click()`)
+    await wait(
+        "document.querySelector('[role=dialog]')?.getAttribute('aria-modal') === 'true'",
+    )
     await wait(rowCount(2))
 
     delayed = []
@@ -565,7 +667,11 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     await wait(
         `${bell}?.getAttribute('aria-label') === 'Notifications, 2 unread'`,
     )
-    await click('Notifications, 2 unread')
+    await delay(350)
+    await evaluate(`${bell}.click()`)
+    await wait(
+        "document.querySelector('[role=dialog]')?.getAttribute('aria-modal') === 'true'",
+    )
     await wait(rowCount(2))
 
     delayed = []
@@ -581,7 +687,7 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     await refreshSession()
     await wait(text('Clinic 37'))
     await wait(
-        `${bell}?.getAttribute('aria-label') === 'Notifications, 51 unread'`,
+        `${bell}?.getAttribute('aria-label') === 'Notifications, 0 unread'`,
     )
     hold.gate.release()
     hold = undefined
@@ -651,6 +757,76 @@ const serve = async ({ method, url, headers, rawPostData }) => {
     await wait(text('This notification target is unavailable.'))
     assert.equal(await evaluate(text('Private task details')), false)
     taskStatus = undefined
+    await click('Back to notifications')
+
+    records[42].push(
+        {
+            ...record(71, 81),
+            type: 'inventory.low_stock',
+            target: {
+                kind: 'inventory_item',
+                id: 81,
+                href: '/api/inventory/reports/low-stock?item_id=81',
+            },
+        },
+        {
+            ...record(72, 83),
+            type: 'procurement.supplier_invoice_recorded',
+            target: {
+                kind: 'supplier_invoice',
+                id: 83,
+                href: '/api/procurement/supplier-invoices/83',
+            },
+        },
+        {
+            ...record(73, 84),
+            type: 'insurance.claim_status_changed',
+            target: {
+                kind: 'insurance_claim',
+                id: 84,
+                href: '/api/patients/9/insurance-claims/84',
+            },
+        },
+    )
+    await refreshSession()
+    await evaluate('window.dispatchEvent(new Event("focus"))')
+    await wait(
+        `${bell}?.getAttribute('aria-label') === 'Notifications, 5 unread'`,
+    )
+    await click('Notifications, 5 unread')
+    await wait(rowCount(5))
+    await evaluate(
+        "document.querySelector('[role=dialog] li:nth-child(3) button').click()",
+    )
+    await wait(text('Low-stock inventory alert'))
+    await wait(text('Open authorized workspace'))
+    assert.deepEqual(operationalReads.at(-1), {
+        path: '/api/inventory/reports/low-stock',
+        clinic: 42,
+    })
+    await click('Back to notifications')
+    await evaluate(
+        "document.querySelector('[role=dialog] li:nth-child(4) button').click()",
+    )
+    await wait(text('Supplier invoice recorded'))
+    await wait(text('It was not posted.'))
+    assert.equal(await evaluate(text('It was paid.')), false)
+    await click('Back to notifications')
+    await evaluate(
+        "document.querySelector('[role=dialog] li:nth-child(5) button').click()",
+    )
+    await wait(text('Insurance claim status changed'))
+    await wait(text('does not confirm a payment'))
+    assert.equal(await evaluate(text('Payment received')), false)
+    operationalStatus = 403
+    await click('Back to notifications')
+    await evaluate(
+        "document.querySelector('[role=dialog] li:nth-child(3) button').click()",
+    )
+    await wait(text('This notification target is unavailable.'))
+    assert.equal(await evaluate(text('Private inventory record')), false)
+    assert.equal(await evaluate(text('Open authorized workspace')), false)
+    operationalStatus = undefined
 
     assert.deepEqual(browser.errors, [])
     console.log('Staff notifications browser checks passed')

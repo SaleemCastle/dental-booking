@@ -51,6 +51,16 @@ const Home: NextPage = () => {
         null,
     )
     const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null)
+    const [patientDetailTab, setPatientDetailTab] = useState<
+        'Patient Information' | 'Insurance'
+    >('Patient Information')
+    const [
+        notificationInsuranceTarget,
+        setNotificationInsuranceTarget,
+    ] = useState<{
+        kind: 'insurance_claim' | 'prior_authorization'
+        id: number
+    } | null>(null)
     const [patientDetailVersion, setPatientDetailVersion] = useState(0)
     const [patientDetailState, setPatientDetailState] = useState({
         isLoading: false,
@@ -66,6 +76,20 @@ const Home: NextPage = () => {
         middleware: 'auth',
     })
     const mounted = useRef(true)
+    const notificationClinic = useRef<number | undefined>(undefined)
+    useEffect(() => {
+        if (notificationClinic.current === undefined) {
+            notificationClinic.current = currentTenant?.id
+            return
+        }
+        if (notificationClinic.current !== currentTenant?.id) {
+            notificationClinic.current = currentTenant?.id
+            setNotificationInsuranceTarget(null)
+            setSelectedPatientId(null)
+            setSelectedPatient(null)
+            setPatientDetailTab('Patient Information')
+        }
+    }, [currentTenant?.id])
     useEffect(() => {
         mounted.current = true
         return () => {
@@ -153,8 +177,10 @@ const Home: NextPage = () => {
     }
 
     const handlePatientDetailClose = () => {
+        setNotificationInsuranceTarget(null)
         setSelectedPatientId(null)
         setSelectedPatient(null)
+        setPatientDetailTab('Patient Information')
         setPatientDetailState({ isLoading: false, errorMessage: '' })
         setPatientMutationState({
             isSaving: false,
@@ -178,6 +204,8 @@ const Home: NextPage = () => {
     }
 
     const handlePatientSelect = (patient: Patient) => {
+        setNotificationInsuranceTarget(null)
+        setPatientDetailTab('Patient Information')
         setSelectedPatient(patient)
         setSelectedPatientId(patient.id)
         setPatientDetailState({ isLoading: true, errorMessage: '' })
@@ -190,6 +218,7 @@ const Home: NextPage = () => {
 
     const handleOpenRelatedPatient = (id: number) => {
         if (!canAccessModuleId(user, 'patient_list')) return
+        setPatientDetailTab('Patient Information')
         setSelectedPatient(null)
         setSelectedPatientId(id)
         setPatientDetailVersion(value => value + 1)
@@ -205,6 +234,62 @@ const Home: NextPage = () => {
             { shallow: true },
         )
     }
+
+    useEffect(() => {
+        const rawPatientId = router.query.notificationPatientId
+        const source = router.query.notificationPatientSource
+        const rawRecordId = router.query.notificationPatientRecordId
+        if (
+            !router.isReady ||
+            !currentTenant ||
+            !user ||
+            router.query.tab !== 'patient_list' ||
+            typeof rawPatientId !== 'string' ||
+            !/^[1-9]\d*$/.test(rawPatientId) ||
+            typeof rawRecordId !== 'string' ||
+            !/^[1-9]\d*$/.test(rawRecordId) ||
+            !['insurance_claim', 'prior_authorization'].includes(String(source))
+        )
+            return
+        const id = Number(rawPatientId)
+        const recordId = Number(rawRecordId)
+        const permissions = getUserPermissionSet(user)
+        const canViewSource =
+            canAccessModuleId(user, 'patient_list') &&
+            permissions.has('patients.view') &&
+            (source === 'insurance_claim'
+                ? permissions.has('insurance_claims.view')
+                : permissions.has('insurance_prior_authorizations.view'))
+        void router.replace(
+            { pathname: '/', query: { tab: 'patient_list' } },
+            undefined,
+            { shallow: true },
+        )
+        if (
+            !canViewSource ||
+            !Number.isSafeInteger(id) ||
+            !Number.isSafeInteger(recordId)
+        )
+            return
+        setPatientDetailTab('Insurance')
+        setNotificationInsuranceTarget({
+            kind: source as 'insurance_claim' | 'prior_authorization',
+            id: recordId,
+        })
+        setSelectedPatient(null)
+        setSelectedPatientId(id)
+        setPatientDetailVersion(value => value + 1)
+        setPatientDetailState({ isLoading: true, errorMessage: '' })
+    }, [
+        currentTenant?.id,
+        router,
+        router.isReady,
+        router.query.notificationPatientId,
+        router.query.notificationPatientSource,
+        router.query.notificationPatientRecordId,
+        router.query.tab,
+        user,
+    ])
 
     const handlePatientCreated = () => {
         setPatientPage(1)
@@ -324,7 +409,7 @@ const Home: NextPage = () => {
         return () => {
             isCurrent = false
         }
-    }, [selectedPatientId, patientDetailVersion])
+    }, [currentTenant?.id, selectedPatientId, patientDetailVersion])
 
     useEffect(() => {
         if (!canRunProtectedApi(status) || !router.isReady) {
@@ -404,6 +489,10 @@ const Home: NextPage = () => {
                             patientMeta={patientMeta}
                             patientListState={patientListState}
                             selectedPatient={selectedPatient}
+                            patientDetailTab={patientDetailTab}
+                            notificationInsuranceTarget={
+                                notificationInsuranceTarget
+                            }
                             patientDetailState={patientDetailState}
                             patientMutationState={patientMutationState}
                             patientPermissions={patientPermissions}

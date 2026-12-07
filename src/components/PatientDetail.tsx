@@ -33,6 +33,11 @@ interface PatientDetailProps {
     onUpdate?: (payload: Partial<PatientPayload>) => void | Promise<void>
     onArchive?: () => void | Promise<void>
     onCreateAppointment?: () => void
+    initialTab?: DetailTab
+    notificationInsuranceTarget?: {
+        kind: 'insurance_claim' | 'prior_authorization'
+        id: number
+    } | null
 }
 
 interface PatientEditValues {
@@ -152,6 +157,8 @@ const PatientDetail = ({
     onUpdate,
     onArchive,
     onCreateAppointment,
+    initialTab = 'Patient Information',
+    notificationInsuranceTarget = null,
 }: PatientDetailProps) => {
     const { user, currentTenant } = useAuthSession()
     const billingAccess = getBillingPermissions(user)
@@ -161,7 +168,11 @@ const PatientDetail = ({
         ...(Object.values(billingAccess).some(Boolean)
             ? ['Billing' as DetailTab]
             : []),
-        ...(insuranceAccess.patientView ? ['Insurance' as DetailTab] : []),
+        ...(insuranceAccess.patientView ||
+        insuranceAccess.claimsView ||
+        insuranceAccess.priorAuthorizationsView
+            ? ['Insurance' as DetailTab]
+            : []),
     ]
     const [activeTab, setActiveTab] = useState<DetailTab>('Patient Information')
     const [isEditing, setIsEditing] = useState(false)
@@ -176,8 +187,8 @@ const PatientDetail = ({
     }, [patient])
 
     useEffect(() => {
-        setActiveTab('Patient Information')
-    }, [patient.id])
+        setActiveTab(initialTab)
+    }, [initialTab, patient.id])
 
     const detailAddress = useMemo(
         () =>
@@ -728,10 +739,13 @@ const PatientDetail = ({
                     {activeTab === 'Insurance' &&
                         !isLoading &&
                         !errorMessage &&
-                        insuranceAccess.patientView && (
+                        (insuranceAccess.patientView ||
+                            insuranceAccess.claimsView ||
+                            insuranceAccess.priorAuthorizationsView) && (
                             <PatientInsuranceWorkspace
                                 key={`insurance-${patient.id}`}
                                 patient={patient}
+                                notificationTarget={notificationInsuranceTarget}
                             />
                         )}
                     {activeTab === 'Medical Record' && (
