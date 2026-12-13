@@ -31,6 +31,7 @@
         "test:permissions": "node tests/permissions.test.cjs",
         "test:notifications": "node tests/staff-notifications.test.cjs",
         "test:notifications:browser": "node tests/staff-notifications.browser.cjs",
+        "test:notifications:browser:live": "node tests/staff-notifications.live.browser.cjs",
         "test:notifications:browser:server": "node scripts/run-notification-browser.cjs",
         "test:wizard": "node tests/wizard.test.cjs && node tests/patient-registration.test.cjs",
         "test:treatments": "node tests/treatments.test.cjs",
